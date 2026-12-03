@@ -182,6 +182,26 @@ def build_bwrap_args(
             f"Fix your config (comment out the missing entries or adjust the paths)."
         )
 
+    # The config directory is always hidden in the sandbox (tmpfs'd after
+    # every bind below). Binding anything at or under it would either expose
+    # other projects' configs or be silently shadowed, so refuse it.
+    config_dir_resolved = get_config_dir().resolve()
+    bind_requests: list[tuple[str, Path]] = [("dir", project_dir)]
+    bind_requests += [("whitelist", expand_path(p)) for p in sandbox.get("whitelist", [])]
+    bind_requests += [("writable", p) for p in writable_expanded]
+    bind_requests += [("encrypted mountpoint", p) for p in rw_bind_extra or []]
+    inside_config = [
+        (kind, p)
+        for kind, p in bind_requests
+        if p.resolve() == config_dir_resolved or config_dir_resolved in p.resolve().parents
+    ]
+    if inside_config:
+        lines = "\n".join(f"  [{kind}] {p}" for kind, p in inside_config)
+        raise SystemExit(
+            f"Config binds paths inside the pwrap config directory "
+            f"({config_dir_resolved}), which is always hidden in the sandbox:\n{lines}"
+        )
+
     # Resolve blacklist now so the docker-socket loop can skip sockets that
     # the user's blacklist will already hide. Two reasons:
     #   1. Avoids redundant binds.
@@ -213,16 +233,10 @@ def build_bwrap_args(
             seen_socks.add(sock_real)
             args.extend(["--ro-bind", "/dev/null", sock_real])
 
-    # Always blacklist the config directory (prevents reading other project configs
-    # or modifying sandbox rules from inside the sandbox)
-    config_dir_resolved = get_config_dir().resolve()
-    if config_dir_resolved.exists():
-        args.extend(["--tmpfs", str(config_dir_resolved)])
-
     # Blacklist paths by overlaying with tmpfs (dirs) or /dev/null (files).
     # bwrap can't mount tmpfs over symlinks — uses the canonical resolved
     # paths computed above.
-    blacklist_paths: list[Path] = [config_dir_resolved]
+    blacklist_paths: list[Path] = []
     for mount_path in blacklist_resolved:
         if mount_path.is_file():
             args.extend(["--ro-bind", "/dev/null", str(mount_path)])
@@ -253,10 +267,6 @@ def build_bwrap_args(
     # Project dir writable (after blacklist/whitelist so it's not overwritten)
     args.extend(["--bind", str(project_dir), str(project_dir)])
 
-    # Bind-mount init script read-only (config dir may be blacklisted)
-    if init_script is not None:
-        args.extend(["--ro-bind", str(init_script), str(init_script)])
-
     # Bind-mount extra read-only paths (e.g. secrets identity file)
     for path in ro_bind_extra or []:
         args.extend(["--ro-bind", str(path), str(path)])
@@ -264,6 +274,17 @@ def build_bwrap_args(
     # Bind-mount extra read-write paths (e.g. writeback archive)
     for path in rw_bind_extra or []:
         args.extend(["--bind", str(path), str(path)])
+
+    # Always hide the config directory (prevents reading other project configs
+    # or modifying sandbox rules from inside the sandbox). bwrap applies mounts
+    # in argument order, so this must come after every bind above: a bind of an
+    # ancestor (writable "~/.config", project dir "~") would otherwise cover it.
+    if config_dir_resolved.exists():
+        args.extend(["--tmpfs", str(config_dir_resolved)])
+
+    # Bind-mount init script read-only, after the config-dir tmpfs it lives under
+    if init_script is not None:
+        args.extend(["--ro-bind", str(init_script), str(init_script)])
 
     # TIOCSTI protection (--new-session breaks fish TTY, so only enable when needed)
     vulnerable = tiocsti_vulnerable()

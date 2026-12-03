@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- Security: the config directory (`~/.config/pwrap`) is now hidden in every
+  sandbox, as documented. Before, `whitelist`/`writable` entries at or under it
+  re-exposed other projects' configs (and their cipherdirs), and a bind of an
+  ancestor (`writable = ["~/.config"]`, or a project `dir` of `~`) covered the
+  tmpfs and exposed it read-write. The config-dir tmpfs is now applied after
+  every bind, and `whitelist`, `writable`, the project `dir` and the vault
+  `mountpoint` at or under the config dir are rejected with an error (#69) —
+  `core.py:build_bwrap_args`
+
 ## 202611.0.0
 
 - Interactive launches (stdin is a tty) now run the sandbox exec chain on a pty
