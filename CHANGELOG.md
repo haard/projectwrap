@@ -10,6 +10,15 @@
   every bind, and `whitelist`, `writable`, the project `dir` and the vault
   `mountpoint` at or under the config dir are rejected with an error (#69) —
   `core.py:build_bwrap_args`
+- Security: on WSL, interop is masked in the sandbox by default. Before, where
+  interop is enabled, any Windows executable (anywhere in the sandbox, not just under `/mnt`) could be
+  started through binfmt_misc and `/init`, running as the Windows user outside
+  bwrap. `/run/WSL` is now tmpfs'd, `/init` is replaced with `/dev/null` and
+  `WSL_INTEROP` is unset, after every bind. **Behavior change:** `code .`,
+  `explorer.exe`, `clip.exe` and `wslpath` no longer work in the sandbox unless
+  `[sandbox] wsl_interop = true`; binding `/run/WSL` or `/init` without it is
+  rejected. The default template sets `wsl_interop = false` and `--guide` asks
+  on WSL (#67) — `core.py:build_bwrap_args`, `guide.py:run_guide`
 
 ## 202611.0.0
 

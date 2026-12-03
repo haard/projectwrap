@@ -30,3 +30,13 @@ def _isolate_docker_socket_candidates(monkeypatch):
     _DOCKER_SOCKET_CANDIDATES to a controlled list.
     """
     monkeypatch.setattr(core_module, "_DOCKER_SOCKET_CANDIDATES", [])
+
+
+@pytest.fixture(autouse=True)
+def _isolate_wsl_interop(monkeypatch):
+    """Default build_bwrap_args tests to a non-WSL host.
+
+    Tests that assert WSL interop masking override this by monkeypatching
+    wsl_interop_paths to a controlled list.
+    """
+    monkeypatch.setattr(core_module, "wsl_interop_paths", lambda: [])
