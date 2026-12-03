@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Defer tmux window renaming until project preparation and PTY setup have
+  completed. Missing dependencies or invalid sandbox paths no longer leave
+  the window named after a project that failed to launch. Preserve the host
+  tmux environment and target pane even when project environment variables
+  or the active window change before launch. This does not
+  restore the name after a later exec or vault-launch failure — `core.py`
+
 ## 202611.0.0
 
 - Interactive launches (stdin is a tty) now run the sandbox exec chain on a pty

@@ -281,6 +281,8 @@ class TestRunProjectDispatch:
 
     def test_tty_stdin_uses_pty_front_end(self, monkeypatch):
         captured = {}
+        renamed: list[str] = []
+        monkeypatch.setattr(core, "rename_tmux_window", lambda name, **kw: renamed.append(name))
 
         def fake_run_on_pty(child_fn, host_fd=0, host_out_fd=1):
             captured["child_fn"] = child_fn
@@ -300,12 +302,16 @@ class TestRunProjectDispatch:
         with pytest.raises(SystemExit) as exc_info:
             run_project("proj")
         assert exc_info.value.code == 7
+        assert renamed == []
         # The captured child runs the plain exec chain unchanged.
         with pytest.raises(RuntimeError, match="execvp /bin/echo"):
             captured["child_fn"]()
+        assert renamed == ["disp"]
 
     def test_tty_stdin_vault_path_goes_through_pty(self, monkeypatch):
         captured = {}
+        renamed: list[str] = []
+        monkeypatch.setattr(core, "rename_tmux_window", lambda name, **kw: renamed.append(name))
 
         def fake_run_on_pty(child_fn, host_fd=0, host_out_fd=1):
             captured["child_fn"] = child_fn
@@ -327,13 +333,35 @@ class TestRunProjectDispatch:
         with pytest.raises(SystemExit) as exc_info:
             run_project("proj")
         assert exc_info.value.code == 0
+        assert renamed == []
         with pytest.raises(SystemExit) as child_exc:
             captured["child_fn"]()
         assert child_exc.value.code == 5
         assert seen["argv"] == ["/bin/echo", "hi"]
+        assert renamed == ["disp"]
+
+    def test_pty_setup_failure_does_not_rename_tmux(self, monkeypatch):
+        renamed: list[str] = []
+        monkeypatch.setattr(core, "rename_tmux_window", lambda name, **kw: renamed.append(name))
+        monkeypatch.setattr(os, "isatty", lambda fd: True)
+        monkeypatch.setattr(
+            core, "prepare_project", lambda name, verbose=False: self._fake_result()
+        )
+
+        def fail_pty_setup(child_fn):
+            raise OSError("no ptys available")
+
+        monkeypatch.setattr("project_wrap.pty_runner.run_on_pty", fail_pty_setup)
+
+        with pytest.raises(OSError, match="no ptys available"):
+            run_project("proj")
+
+        assert renamed == []
 
     def test_non_tty_stdin_keeps_plain_exec(self, monkeypatch):
         called = []
+        events = []
+        monkeypatch.setattr(core, "rename_tmux_window", lambda name, **kw: events.append(name))
 
         def fake_run_on_pty(child_fn, host_fd=0, host_out_fd=1):
             called.append(child_fn)
@@ -346,6 +374,7 @@ class TestRunProjectDispatch:
         )
 
         def fake_execvp(program, argv):
+            events.append("exec")
             raise RuntimeError(f"execvp {program}")
 
         monkeypatch.setattr(os, "execvp", fake_execvp)
@@ -353,6 +382,7 @@ class TestRunProjectDispatch:
         with pytest.raises(RuntimeError, match="execvp /bin/echo"):
             run_project("proj")
         assert called == []
+        assert events == ["disp", "exec"]
 
 
 def _write_project(xdg_root: Path, name: str, work: Path, sandboxed: bool,

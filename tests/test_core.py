@@ -15,7 +15,10 @@ from project_wrap.core import (
     load_config,
     prepare_project,
     redact_bwrap_args,
+    rename_tmux_window,
+    run_project,
 )
+from project_wrap.deps import MissingDependencyError
 from project_wrap.validate import (
     check_config_permissions,
     validate_config,
@@ -850,6 +853,133 @@ enabled = true
         assert result.is_sandboxed
         assert result.program == "bwrap"
         assert result.display_name == "Sandboxed"
+
+    @pytest.mark.parametrize("sandboxed", [False, True])
+    def test_preparation_does_not_rename_tmux(self, tmp_path, monkeypatch, sandboxed):
+        fake_shell = tmp_path / "shell"
+        fake_shell.write_text("#!/bin/sh")
+        fake_shell.chmod(0o755)
+        fake_etc = tmp_path / "shells"
+        fake_etc.write_text(f"{fake_shell}\n")
+        monkeypatch.setattr("project_wrap.validate.ETC_SHELLS", fake_etc)
+        monkeypatch.setattr("shutil.which", lambda name: f"/usr/bin/{name}")
+        _make_project_config(tmp_path, monkeypatch, f"""
+[project]
+name = "My Work"
+dir = "{tmp_path}"
+shell = "{fake_shell}"
+[sandbox]
+enabled = {str(sandboxed).lower()}
+""")
+        renamed: list[str] = []
+        monkeypatch.setattr("project_wrap.core.rename_tmux_window", renamed.append)
+
+        result = prepare_project("testproj")
+
+        assert result.display_name == "My Work"
+        assert renamed == []
+
+    @pytest.mark.parametrize("failure", ["dependency", "blacklist"])
+    def test_failed_setup_does_not_rename_tmux(self, tmp_path, monkeypatch, failure):
+        fake_shell = tmp_path / "shell"
+        fake_shell.write_text("#!/bin/sh")
+        fake_shell.chmod(0o755)
+        fake_etc = tmp_path / "shells"
+        fake_etc.write_text(f"{fake_shell}\n")
+        monkeypatch.setattr("project_wrap.validate.ETC_SHELLS", fake_etc)
+        monkeypatch.setattr(
+            "shutil.which", lambda name: None if failure == "dependency" else f"/usr/bin/{name}"
+        )
+        _make_project_config(tmp_path, monkeypatch, f"""
+[project]
+name = "My Work"
+dir = "{tmp_path}"
+shell = "{fake_shell}"
+[sandbox]
+enabled = true
+blacklist = ["{tmp_path / 'missing'}"]
+""")
+        renamed: list[str] = []
+        monkeypatch.setattr("project_wrap.core.rename_tmux_window", renamed.append)
+        expected_error = MissingDependencyError if failure == "dependency" else SystemExit
+
+        with pytest.raises(expected_error):
+            run_project("testproj")
+
+        assert renamed == []
+
+    @pytest.mark.parametrize("in_tmux", [False, True])
+    def test_project_env_does_not_override_tmux(self, tmp_path, monkeypatch, in_tmux):
+        bin_dir = tmp_path / "bin"
+        bin_dir.mkdir()
+        tmux_log = tmp_path / "tmux.log"
+        tmux = bin_dir / "tmux"
+        tmux.write_text(
+            '#!/bin/sh\nprintf "%s\\n" "$*" "$TMUX" "$TMUX_PANE" > '
+            + shlex.quote(str(tmux_log)) + "\n"
+        )
+        tmux.chmod(0o755)
+        fake_shell = tmp_path / "shell"
+        fake_shell.write_text("#!/bin/sh")
+        fake_shell.chmod(0o755)
+        fake_etc = tmp_path / "shells"
+        fake_etc.write_text(f"{fake_shell}\n")
+        monkeypatch.setattr("project_wrap.validate.ETC_SHELLS", fake_etc)
+        _make_project_config(tmp_path, monkeypatch, f"""
+[project]
+name = "My Work"
+dir = "{tmp_path}"
+shell = "{fake_shell}"
+[env]
+PATH = "/project/bin"
+TMUX = "project-socket"
+TMUX_PANE = "%99"
+""")
+        # Exercise the real rename helper with an isolated executable, not a host tmux server.
+        monkeypatch.setattr("project_wrap.core.rename_tmux_window", rename_tmux_window)
+        monkeypatch.setattr(os, "isatty", lambda fd: False)
+        monkeypatch.setenv("PATH", str(bin_dir))
+        monkeypatch.setenv("TMUX_PANE", "%7")
+        if in_tmux:
+            monkeypatch.setenv("TMUX", "host-socket")
+        else:
+            monkeypatch.delenv("TMUX", raising=False)
+
+        def fake_execvp(program, argv):
+            assert os.environ["PATH"] == "/project/bin"
+            assert os.environ["TMUX"] == "project-socket"
+            assert os.environ["TMUX_PANE"] == "%99"
+            raise RuntimeError("shell launched")
+
+        monkeypatch.setattr(os, "execvp", fake_execvp)
+        with pytest.raises(RuntimeError, match="shell launched"):
+            run_project("testproj")
+
+        if in_tmux:
+            assert tmux_log.read_text().splitlines() == [
+                "rename-window -t %7 My Work", "host-socket", "%7"
+            ]
+        else:
+            assert not tmux_log.exists()
+
+    @pytest.mark.parametrize("pane", [None, ""])
+    def test_rename_without_pane_keeps_default_target(self, tmp_path, monkeypatch, pane):
+        tmux_log = tmp_path / "tmux.log"
+        tmux = tmp_path / "tmux"
+        tmux.write_text(
+            '#!/bin/sh\nprintf "%s\\n" "$@" > ' + shlex.quote(str(tmux_log)) + "\n"
+        )
+        tmux.chmod(0o755)
+        monkeypatch.setenv("PATH", str(tmp_path))
+        monkeypatch.setenv("TMUX", "host-socket")
+        if pane is None:
+            monkeypatch.delenv("TMUX_PANE", raising=False)
+        else:
+            monkeypatch.setenv("TMUX_PANE", pane)
+
+        rename_tmux_window("My Work")
+
+        assert tmux_log.read_text().splitlines() == ["rename-window", "My Work"]
 
     def test_missing_project_dir_raises(self, tmp_path, monkeypatch):
         fake_shell = tmp_path / "shell"
