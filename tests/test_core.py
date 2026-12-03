@@ -1039,3 +1039,66 @@ class TestConfigDirHidden:
         tmpfs = result.index(str(cfg))
         assert result[tmpfs - 1] == "--tmpfs"
         assert self._mount_index(result, "--ro-bind", init) > tmpfs
+
+
+class TestWslInteropMasked:
+    """WSL interop is masked unless wsl_interop = true (#67)."""
+
+    @pytest.fixture
+    def wsl(self, tmp_path, monkeypatch):
+        interop_dir = tmp_path / "run" / "WSL"
+        interop_dir.mkdir(parents=True)
+        init = tmp_path / "init"
+        init.write_text("")
+        monkeypatch.setattr(
+            "project_wrap.core.wsl_interop_paths", lambda: [interop_dir, init]
+        )
+        return interop_dir, init
+
+    def test_masks_interop_on_wsl(self, wsl, tmp_path):
+        interop_dir, init = wsl
+        args = build_bwrap_args({}, tmp_path / "proj")
+        i = args.index(str(interop_dir))
+        assert args[i - 1] == "--tmpfs"
+        j = args.index(str(init))
+        assert args[j - 2 : j] == ["--ro-bind", "/dev/null"]
+        k = args.index("--unsetenv")
+        assert args[k + 1] == "WSL_INTEROP"
+
+    def test_not_masked_off_wsl(self, tmp_path):
+        args = build_bwrap_args({}, tmp_path / "proj")
+        assert "--unsetenv" not in args
+
+    def test_wsl_interop_true_disables_masks(self, wsl, tmp_path):
+        interop_dir, init = wsl
+        args = build_bwrap_args({"wsl_interop": True}, tmp_path / "proj")
+        assert str(interop_dir) not in args
+        assert str(init) not in args
+        assert "--unsetenv" not in args
+
+    def test_masks_after_ancestor_writable(self, wsl, tmp_path):
+        interop_dir, _ = wsl
+        run = interop_dir.parent
+        args = build_bwrap_args({"writable": [str(run)]}, tmp_path / "proj")
+        bind = TestConfigDirHidden._mount_index(args, "--bind", run)
+        assert args.index(str(interop_dir)) > bind
+
+    @pytest.mark.parametrize("key", ["whitelist", "writable"])
+    def test_rejects_binds_of_masked_paths(self, wsl, tmp_path, key):
+        interop_dir, _ = wsl
+        sandbox = {key: [str(interop_dir)]}
+        if key == "whitelist":
+            sandbox["blacklist"] = [str(tmp_path / "run")]
+        with pytest.raises(SystemExit, match=rf"\[{key}\].*\n.*wsl_interop = true"):
+            build_bwrap_args(sandbox, tmp_path / "proj")
+
+    def test_wsl_interop_true_allows_binds(self, wsl, tmp_path):
+        interop_dir, _ = wsl
+        args = build_bwrap_args(
+            {"wsl_interop": True, "writable": [str(interop_dir)]}, tmp_path / "proj"
+        )
+        assert TestConfigDirHidden._mount_index(args, "--bind", interop_dir) is not None
+
+    def test_validate_rejects_non_bool(self):
+        with pytest.raises(SystemExit, match="wsl_interop"):
+            validate_config({"sandbox": {"wsl_interop": "yes"}})

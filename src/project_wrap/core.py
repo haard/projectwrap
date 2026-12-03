@@ -47,6 +47,25 @@ _DOCKER_SOCKET_CANDIDATES = [
     "/mnt/wsl/docker-desktop/shared-sockets/*.sock",
 ]
 
+# WSL interop: binfmt_misc hands Windows executables (MZ magic) to /init, which
+# asks the Windows side over a /run/WSL/*_interop socket to start them. The
+# Windows process runs as the Windows user, outside bwrap. Hiding /run/WSL is
+# what blocks it; masking /init also breaks wslpath (a symlink to /init).
+_WSL_INTEROP_DIR = "/run/WSL"
+_WSL_INIT = "/init"
+
+
+def wsl_interop_paths() -> list[Path]:
+    """Return the WSL interop paths that exist on this host (empty off WSL)."""
+    try:
+        osrelease = Path("/proc/sys/kernel/osrelease").read_text().lower()
+    except OSError:
+        osrelease = ""
+    interop_dir = Path(_WSL_INTEROP_DIR)
+    if "microsoft" not in osrelease and not interop_dir.is_dir():
+        return []
+    return [p for p in (interop_dir, Path(_WSL_INIT)) if p.exists()]
+
 
 def get_config_dir() -> Path:
     """Get the project configuration directory."""
@@ -202,6 +221,23 @@ def build_bwrap_args(
             f"({config_dir_resolved}), which is always hidden in the sandbox:\n{lines}"
         )
 
+    # WSL interop is masked unless explicitly allowed. A bind at or under a
+    # masked path would be silently shadowed, so refuse it and name the key.
+    wsl_interop = sandbox.get("wsl_interop", False)
+    wsl_masks = [] if wsl_interop else wsl_interop_paths()
+    inside_wsl = [
+        (kind, p)
+        for kind, p in bind_requests
+        for m in wsl_masks
+        if p.resolve() == m or m in p.resolve().parents
+    ]
+    if inside_wsl:
+        lines = "\n".join(f"  [{kind}] {p}" for kind, p in inside_wsl)
+        raise SystemExit(
+            f"Config binds WSL interop paths, which are masked in the sandbox:\n{lines}\n"
+            f"Set wsl_interop = true in [sandbox] to allow running Windows programs."
+        )
+
     # Resolve blacklist now so the docker-socket loop can skip sockets that
     # the user's blacklist will already hide. Two reasons:
     #   1. Avoids redundant binds.
@@ -281,6 +317,15 @@ def build_bwrap_args(
     # ancestor (writable "~/.config", project dir "~") would otherwise cover it.
     if config_dir_resolved.exists():
         args.extend(["--tmpfs", str(config_dir_resolved)])
+
+    # Mask WSL interop, also after every bind (a writable /run would cover it)
+    for m in wsl_masks:
+        if m.is_dir():
+            args.extend(["--tmpfs", str(m)])
+        else:
+            args.extend(["--ro-bind", "/dev/null", str(m)])
+    if wsl_masks:
+        args.extend(["--unsetenv", "WSL_INTEROP"])
 
     # Bind-mount init script read-only, after the config-dir tmpfs it lives under
     if init_script is not None:
