@@ -975,3 +975,67 @@ mountpoint = "/tmp/decrypted"
         assert result[idx + 1] == str(extra)
 
 
+
+
+class TestConfigDirHidden:
+    """The pwrap config dir stays hidden regardless of other binds (#69)."""
+
+    @pytest.fixture
+    def cfg(self, tmp_path, monkeypatch):
+        config_dir = tmp_path / "home" / ".config" / "pwrap"
+        (config_dir / "other").mkdir(parents=True)
+        monkeypatch.setattr("project_wrap.core.get_config_dir", lambda: config_dir)
+        return config_dir
+
+    @staticmethod
+    def _mount_index(args, flag, path):
+        for i in range(len(args) - 2):
+            if args[i] == flag and args[i + 1] == str(path) and args[i + 2] == str(path):
+                return i
+        raise AssertionError(f"{flag} {path} not in args")
+
+    @pytest.mark.parametrize("key", ["whitelist", "writable"])
+    @pytest.mark.parametrize("rel", ["", "other"])
+    def test_rejects_entries_inside_config_dir(self, cfg, tmp_path, key, rel):
+        target = cfg / rel if rel else cfg
+        sandbox = {key: [str(target)]}
+        if key == "whitelist":
+            sandbox["blacklist"] = [str(tmp_path / "home")]
+        with pytest.raises(SystemExit, match=rf"\[{key}\] .*pwrap"):
+            build_bwrap_args(sandbox, tmp_path / "proj")
+
+    def test_rejects_project_dir_inside_config_dir(self, cfg):
+        with pytest.raises(SystemExit, match=r"\[dir\]"):
+            build_bwrap_args({}, cfg / "other")
+
+    def test_rejects_vault_mountpoint_inside_config_dir(self, cfg, tmp_path):
+        with pytest.raises(SystemExit, match=r"\[encrypted mountpoint\]"):
+            build_bwrap_args({}, tmp_path, rw_bind_extra=[cfg / "other"])
+
+    def test_rejects_via_symlink(self, cfg, tmp_path):
+        link = tmp_path / "sneaky"
+        link.symlink_to(cfg)
+        with pytest.raises(SystemExit, match=r"\[writable\]"):
+            build_bwrap_args({"writable": [str(link)]}, tmp_path / "proj")
+
+    def test_ancestor_writable_does_not_uncover_config_dir(self, cfg, tmp_path):
+        ancestor = cfg.parent  # ~/.config
+        result = build_bwrap_args({"writable": [str(ancestor)]}, tmp_path / "proj")
+        bind = self._mount_index(result, "--bind", ancestor)
+        tmpfs = result.index(str(cfg), bind)
+        assert result[tmpfs - 1] == "--tmpfs"
+
+    def test_ancestor_project_dir_does_not_uncover_config_dir(self, cfg, tmp_path):
+        home = tmp_path / "home"
+        result = build_bwrap_args({}, home)
+        bind = self._mount_index(result, "--bind", home)
+        tmpfs = result.index(str(cfg), bind)
+        assert result[tmpfs - 1] == "--tmpfs"
+
+    def test_init_script_bound_after_tmpfs(self, cfg, tmp_path):
+        init = cfg / "other" / "init.fish"
+        init.write_text("# init")
+        result = build_bwrap_args({}, tmp_path / "proj", init_script=init)
+        tmpfs = result.index(str(cfg))
+        assert result[tmpfs - 1] == "--tmpfs"
+        assert self._mount_index(result, "--ro-bind", init) > tmpfs
