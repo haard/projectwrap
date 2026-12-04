@@ -402,20 +402,25 @@ def redact_bwrap_args(args: list[str]) -> list[str]:
     return redacted
 
 
-def rename_tmux_window(name: str) -> None:
-    """Rename current tmux window if in tmux session."""
-    if os.environ.get("TMUX"):
+def rename_tmux_window(name: str, *, env: dict[str, str] | None = None) -> None:
+    """Rename the tmux window using the original pane and environment."""
+    tmux_env = os.environ if env is None else env
+    if tmux_env.get("TMUX"):
+        argv = ["tmux", "rename-window"]
+        if pane := tmux_env.get("TMUX_PANE"):
+            argv.extend(["-t", pane])
+        argv.append(name)
         subprocess.run(
-            ["tmux", "rename-window", name],
+            argv,
             capture_output=True,
+            env=env,
         )
 
 
 def prepare_project(name: str, verbose: bool = False) -> ProjectExec:
     """Prepare a project environment for execution.
 
-    Loads config, renames tmux window, and returns everything needed
-    to exec into the project shell.
+    Loads config and returns everything needed to exec into the project shell.
     """
     config = load_config(name)
 
@@ -470,9 +475,6 @@ def prepare_project(name: str, verbose: bool = False) -> ProjectExec:
             project_name=name,
             shared=encrypted_cfg.get("shared", False),
         )
-
-    # Rename tmux window
-    rename_tmux_window(display_name)
 
     # Resolve init script and build shell argv
     init_script = get_init_script(config_dir, shell)
@@ -536,6 +538,7 @@ def run_project(name: str, verbose: bool = False) -> None:
     """
     from .vault import run_vault
 
+    tmux_env = dict(os.environ)
     result = prepare_project(name, verbose)
 
     label = result.display_name
@@ -552,6 +555,7 @@ def run_project(name: str, verbose: bool = False) -> None:
         print(result.verbose_info)
 
     def _launch() -> None:
+        rename_tmux_window(result.display_name, env=tmux_env)
         if result.vault_config:
             sys.exit(run_vault(result.vault_config, result.argv))
         os.execvp(result.program, result.argv)
