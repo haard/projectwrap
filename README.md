@@ -472,7 +472,9 @@ code is the command's.
   from bash, which sources `init.bash` or `init.sh`; a project with only
   another shell's init script (say `init.zsh`) is refused rather than run
   without its setup.
-- If `cd` or the init script fails, the command does not run. In fish, `set`
+- If `cd` or the init script fails, the command does not run: pwrap prints
+  `pwrap: init script failed (exit N), command not run` (or the same for
+  `cd`) on stderr and exits with that status. In fish, `set`
   keeps the status of the command before it, so an `init.fish` whose last
   real command failed counts as failed even when it ends in `set` lines.
 - The command is exec'd, so it must be a program: functions and aliases

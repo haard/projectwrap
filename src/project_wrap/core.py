@@ -394,6 +394,18 @@ def build_shell_argv(
 RUN_SHELL = "/bin/bash"
 
 
+def _run_step_guard(shell_name: str, step: str) -> str:
+    """Shell code that reports a failed setup step on stderr and exits with its status."""
+    fmt = shlex.quote("pwrap: %s failed (exit %d), command not run\\n")
+    step = shlex.quote(step)
+    if shell_name == "fish":
+        return (
+            "; or begin; set -l _pwrap_rc $status;"
+            f" printf {fmt} {step} $_pwrap_rc >&2; exit $_pwrap_rc; end"
+        )
+    return f' || {{ _pwrap_rc=$?; printf {fmt} {step} "$_pwrap_rc" >&2; exit "$_pwrap_rc"; }}'
+
+
 def build_run_argv(
     shell: str,
     project_dir: Path,
@@ -402,31 +414,43 @@ def build_run_argv(
 ) -> list[str]:
     """Build the argv to run one command with project setup.
 
-    Setup is joined with && so a failing cd or init script stops the command
-    instead of running it anyway. Init output goes to stderr, leaving stdout
-    to the command. The command is passed as arguments, so it is never quoted
-    into the script, and init sees no arguments (as in the shell) and cannot
-    shift or replace them:
+    A failing cd or init script stops the command instead of running it
+    anyway: pwrap says which step failed on stderr and exits with that
+    step's status. Init output goes to stderr, leaving stdout to the command.
+    The command is passed as arguments, so it is never quoted into the
+    script. Init sees no arguments (as in the shell), so a stray `shift` or
+    `set --` in bash, or `set argv` in fish, does not change the command:
     - fish: `source` gives the init script its own empty $argv
     - bash: the command is set aside while init runs
+    Init runs in the same shell as the command, so it can still replace the
+    command on purpose (assigning `_pwrap_cmd` in bash, `set -g argv` in
+    fish). It is the project's own config, so this is not a boundary.
     """
-    steps = [f"cd {shlex.quote(str(project_dir))}"]
-    if Path(shell).name == "fish":
-        if init_script is not None:
-            steps.append(f"source {shlex.quote(str(init_script))} >&2")
+    shell_name = Path(shell).name
+    quoted_dir = shlex.quote(str(project_dir))
+    steps = [f"cd {quoted_dir}" + _run_step_guard(shell_name, f"cd to {project_dir}")]
+    init_step = (
+        f"source {shlex.quote(str(init_script))} >&2"
+        + _run_step_guard(shell_name, "init script")
+        if init_script is not None
+        else None
+    )
+    if shell_name == "fish":
+        if init_step is not None:
+            steps.append(init_step)
         steps.append("exec $argv")
-        return [shell, "-c", " && ".join(steps), *command]
+        return [shell, "-c", "\n".join(steps), *command]
 
-    if init_script is None:
+    if init_step is None:
         steps.append('exec -- "$@"')
     else:
         steps += [
             '_pwrap_cmd=("$@")',
             "set --",
-            f"source {shlex.quote(str(init_script))} >&2",
+            init_step,
             'exec -- "${_pwrap_cmd[@]}"',
         ]
-    return [shell, "-c", " && ".join(steps), "pwrap", *command]
+    return [shell, "-c", "\n".join(steps), "pwrap", *command]
 
 
 def redact_bwrap_args(args: list[str]) -> list[str]:

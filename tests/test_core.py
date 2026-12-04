@@ -788,26 +788,62 @@ class TestWhitelistSymlinkResolution:
 class TestBuildRunArgv:
     """Tests for the argv that runs one command in a project."""
 
-    def test_setup_chained_with_and_and_command_positional(self, tmp_path):
+    def test_setup_steps_guarded_and_command_positional(self, tmp_path):
         project_dir = tmp_path / "my project"
         init_script = tmp_path / "config" / "init.sh"
 
         result = build_run_argv(RUN_SHELL, project_dir, init_script, ["echo", "a b", "$HOME"])
 
         assert result[:2] == [RUN_SHELL, "-c"]
-        assert result[2] == (
-            f"cd {shlex.quote(str(project_dir))}"
-            ' && _pwrap_cmd=("$@") && set --'
-            f" && source {shlex.quote(str(init_script))} >&2"
-            ' && exec -- "${_pwrap_cmd[@]}"'
-        )
+        lines = result[2].split("\n")
+        assert lines[0].startswith(f"cd {shlex.quote(str(project_dir))} || {{ ")
+        assert lines[1:3] == ['_pwrap_cmd=("$@")', "set --"]
+        assert lines[3].startswith(f"source {shlex.quote(str(init_script))} >&2 || {{ ")
+        assert lines[4] == 'exec -- "${_pwrap_cmd[@]}"'
         # $0 is a label; the command follows untouched, never quoted into the script
         assert result[3:] == ["pwrap", "echo", "a b", "$HOME"]
 
     def test_without_init_script(self, tmp_path):
         result = build_run_argv(RUN_SHELL, tmp_path, None, ["true"])
 
-        assert result[2] == f'cd {shlex.quote(str(tmp_path))} && exec -- "$@"'
+        lines = result[2].split("\n")
+        assert len(lines) == 2
+        assert lines[0].startswith(f"cd {shlex.quote(str(tmp_path))} || ")
+        assert lines[1] == 'exec -- "$@"'
+
+    @pytest.mark.parametrize("init", ["false", "return 3", "echo hi; (exit 7)"])
+    def test_failing_init_is_reported_and_command_not_run(self, tmp_path, init):
+        init_script = tmp_path / "init.sh"
+        init_script.write_text(f"{init}\n")
+        marker = tmp_path / "ran"
+
+        result = subprocess.run(
+            build_run_argv(RUN_SHELL, tmp_path, init_script, ["touch", str(marker)]),
+            capture_output=True, text=True,
+        )
+
+        status = {"false": 1, "return 3": 3}.get(init, 7)
+        assert result.returncode == status
+        assert result.stdout == ""
+        assert result.stderr.endswith(
+            f"pwrap: init script failed (exit {status}), command not run\n"
+        )
+        assert not marker.exists()
+
+    def test_failing_cd_is_reported_and_command_not_run(self, tmp_path):
+        missing = tmp_path / "100% gone"
+        marker = tmp_path / "ran"
+
+        result = subprocess.run(
+            build_run_argv(RUN_SHELL, missing, None, ["touch", str(marker)]),
+            capture_output=True, text=True,
+        )
+
+        assert result.returncode == 1
+        assert result.stderr.endswith(
+            f"pwrap: cd to {missing} failed (exit 1), command not run\n"
+        )
+        assert not marker.exists()
 
     @pytest.mark.parametrize("init", ["shift || true", "set -- echo replaced", 'echo "args:$#"'])
     def test_init_sees_no_args_and_cannot_change_the_command(self, tmp_path, init):
@@ -837,12 +873,12 @@ class TestBuildRunArgv:
 
         result = build_run_argv("/usr/bin/fish", tmp_path, init_script, ["make", "a b"])
 
-        assert result == [
-            "/usr/bin/fish", "-c",
-            f"cd {shlex.quote(str(tmp_path))}"
-            f" && source {shlex.quote(str(init_script))} >&2 && exec $argv",
-            "make", "a b",
-        ]
+        assert result[:2] == ["/usr/bin/fish", "-c"]
+        lines = result[2].split("\n")
+        assert lines[0].startswith(f"cd {shlex.quote(str(tmp_path))}; or begin; ")
+        assert lines[1].startswith(f"source {shlex.quote(str(init_script))} >&2; or begin; ")
+        assert lines[2] == "exec $argv"
+        assert result[3:] == ["make", "a b"]
 
     @pytest.mark.skipif(not shutil.which("fish"), reason="fish not on PATH")
     @pytest.mark.parametrize(
@@ -862,6 +898,42 @@ class TestBuildRunArgv:
         assert result.stdout == "a b|c|"
         if "count" in init:
             assert result.stderr == "args:0\n"
+
+    @pytest.mark.skipif(not shutil.which("fish"), reason="fish not on PATH")
+    def test_fish_failing_init_is_reported_and_command_not_run(self, tmp_path):
+        init_script = tmp_path / "init.fish"
+        init_script.write_text("echo hi\nfalse\nset -gx FOO bar\n")
+        marker = tmp_path / "ran"
+        fish = shutil.which("fish")
+        assert fish is not None
+
+        result = subprocess.run(
+            build_run_argv(fish, tmp_path, init_script, ["touch", str(marker)]),
+            capture_output=True, text=True,
+        )
+
+        assert result.returncode == 1
+        assert result.stdout == ""
+        assert result.stderr.endswith("pwrap: init script failed (exit 1), command not run\n")
+        assert not marker.exists()
+
+    @pytest.mark.skipif(not shutil.which("fish"), reason="fish not on PATH")
+    def test_fish_failing_cd_is_reported_and_command_not_run(self, tmp_path):
+        missing = tmp_path / "100% gone"
+        marker = tmp_path / "ran"
+        fish = shutil.which("fish")
+        assert fish is not None
+
+        result = subprocess.run(
+            build_run_argv(fish, missing, None, ["touch", str(marker)]),
+            capture_output=True, text=True,
+        )
+
+        assert result.returncode == 1
+        assert result.stderr.endswith(
+            f"pwrap: cd to {missing} failed (exit 1), command not run\n"
+        )
+        assert not marker.exists()
 
 
 def _make_project_config(tmp_path, monkeypatch, toml_content, project_name="testproj"):

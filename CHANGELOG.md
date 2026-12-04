@@ -14,9 +14,10 @@
   project's sandbox instead of a shell. Same mounts and environment rules as
   the shell; stdio and exit code pass through. Runs from fish with
   `init.fish` when that is the project shell, otherwise from bash with
-  `init.sh`. Setup is fail-closed (`cd` and the init script are chained with
-  `&&`), pwrap's own output and init output go to stderr, `--new-session` is
-  always on in a sandbox, and `[encrypted]` projects are refused. With 202611.0.0's
+  `init.sh`. Setup is fail-closed: if `cd` or the init script fails, pwrap
+  says which on stderr and exits with its status without running the
+  command. pwrap's own output and init output go to stderr, `--new-session`
+  is always on in a sandbox, and `[encrypted]` projects are refused. With 202611.0.0's
   pty relay, a command uses the pty only when stdin and stdout are both terminals,
   so redirected output never has stderr mixed in. `cli.py`, `core.py`, `README.md`
 
