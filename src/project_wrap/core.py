@@ -434,6 +434,70 @@ def build_shell_argv(
     return [shell, "-c", "; ".join(commands)]
 
 
+# Commands run from fish when that is the profile shell, so init.fish works
+# as is, and otherwise from bash, so that one init.sh works for every caller
+RUN_SHELL = "/bin/bash"
+
+
+def _run_step_guard(shell_name: str, step: str) -> str:
+    """Shell code that reports a failed setup step on stderr and exits with its status."""
+    fmt = shlex.quote("pwrap: %s failed (exit %d), command not run\\n")
+    step = shlex.quote(step)
+    if shell_name == "fish":
+        return (
+            "; or begin; set -l _pwrap_rc $status;"
+            f" printf {fmt} {step} $_pwrap_rc >&2; exit $_pwrap_rc; end"
+        )
+    return f' || {{ _pwrap_rc=$?; printf {fmt} {step} "$_pwrap_rc" >&2; exit "$_pwrap_rc"; }}'
+
+
+def build_run_argv(
+    shell: str,
+    project_dir: Path,
+    init_script: Path | None,
+    command: list[str],
+) -> list[str]:
+    """Build the argv to run one command with project setup.
+
+    A failing cd or init script stops the command instead of running it
+    anyway: pwrap says which step failed on stderr and exits with that
+    step's status. Init output goes to stderr, leaving stdout to the command.
+    The command is passed as arguments, so it is never quoted into the
+    script. Init sees no arguments (as in the shell), so a stray `shift` or
+    `set --` in bash, or `set argv` in fish, does not change the command:
+    - fish: `source` gives the init script its own empty $argv
+    - bash: the command is set aside while init runs
+    Init runs in the same shell as the command, so it can still replace the
+    command on purpose (assigning `_pwrap_cmd` in bash, `set -g argv` in
+    fish). It is the project's own config, so this is not a boundary.
+    """
+    shell_name = Path(shell).name
+    quoted_dir = shlex.quote(str(project_dir))
+    steps = [f"cd {quoted_dir}" + _run_step_guard(shell_name, f"cd to {project_dir}")]
+    init_step = (
+        f"source {shlex.quote(str(init_script))} >&2"
+        + _run_step_guard(shell_name, "init script")
+        if init_script is not None
+        else None
+    )
+    if shell_name == "fish":
+        if init_step is not None:
+            steps.append(init_step)
+        steps.append("exec $argv")
+        return [shell, "-c", "\n".join(steps), *command]
+
+    if init_step is None:
+        steps.append('exec -- "$@"')
+    else:
+        steps += [
+            '_pwrap_cmd=("$@")',
+            "set --",
+            init_step,
+            'exec -- "${_pwrap_cmd[@]}"',
+        ]
+    return [shell, "-c", "\n".join(steps), "pwrap", *command]
+
+
 def redact_bwrap_args(args: list[str]) -> list[str]:
     """Redact --setenv values from bwrap args for display."""
     redacted = list(args)
@@ -456,12 +520,23 @@ def rename_tmux_window(name: str) -> None:
         )
 
 
-def prepare_project(name: str, verbose: bool = False) -> ProjectExec:
+def prepare_project(
+    name: str, verbose: bool = False, command: list[str] | None = None,
+) -> ProjectExec:
     """Prepare a project environment for execution.
 
     Loads config, renames tmux window, and returns everything needed
-    to exec into the project shell.
+    to exec into the project shell. When `command` is given it runs instead
+    of the shell, under fish if that is the profile shell and RUN_SHELL
+    otherwise, without renaming the tmux window and with `new_session`
+    forced on; `[encrypted]` projects are refused.
     """
+    if command is not None and not command:
+        raise SystemExit("No command to run")
+    # fish's exec takes a leading - as its own option, so refuse it up front
+    if command and command[0].startswith("-"):
+        raise SystemExit(f"Command must not start with '-': {command[0]}")
+
     config = load_config(name)
 
     # Extract config sections
@@ -487,6 +562,11 @@ def prepare_project(name: str, verbose: bool = False) -> ProjectExec:
         raise SystemExit(
             "[encrypted] requires sandbox to be enabled"
         )
+
+    # The vault asks for its password on the terminal, which a command run
+    # from a script or pipe may not have
+    if encrypted_cfg and command is not None:
+        raise SystemExit("Running a command is not supported for [encrypted] projects")
 
     # Resolve encrypted volume config
     vault_config: VaultConfig | None = None
@@ -516,12 +596,26 @@ def prepare_project(name: str, verbose: bool = False) -> ProjectExec:
             shared=encrypted_cfg.get("shared", False),
         )
 
-    # Rename tmux window
-    rename_tmux_window(display_name)
-
     # Resolve init script and build shell argv
-    init_script = get_init_script(config_dir, shell)
-    shell_argv = build_shell_argv(project_dir, config_dir, shell)
+    if command is None:
+        rename_tmux_window(display_name)
+        init_script = get_init_script(config_dir, shell)
+        shell_argv = build_shell_argv(project_dir, config_dir, shell)
+        program = shell
+    else:
+        run_shell = shell if Path(shell).name == "fish" else RUN_SHELL
+        validate_shell(run_shell)
+        init_script = get_init_script(config_dir, run_shell)
+        if init_script is None and get_init_script(config_dir, shell) is not None:
+            raise SystemExit(
+                f"Running a command sources init.sh, but {config_dir} only has "
+                f"init.{Path(shell).name}"
+            )
+        shell_argv = build_run_argv(run_shell, project_dir, init_script, command)
+        program = run_shell
+        # Commands are often started by other tools, so always close the
+        # TIOCSTI hole. This also drops job control for interactive commands.
+        sandbox_cfg = {**sandbox_cfg, "new_session": True}
 
     # Expand ~/... in env values
     resolved_env: dict[str, str] = {}
@@ -534,7 +628,7 @@ def prepare_project(name: str, verbose: bool = False) -> ProjectExec:
             os.environ[k] = v
         return ProjectExec(
             display_name=display_name,
-            program=shell,
+            program=program,
             argv=shell_argv,
         )
 
@@ -571,17 +665,22 @@ def prepare_project(name: str, verbose: bool = False) -> ProjectExec:
     )
 
 
-def run_project(name: str, verbose: bool = False) -> None:
+def run_project(name: str, verbose: bool = False, command: list[str] | None = None) -> None:
     """Load and run a project environment.
 
     Interactive launches (stdin is a tty) run the exec chain on a pty
     allocated by pwrap itself, so terminal resizes propagate into the
     sandbox (see pty_runner). Non-interactive launches (piped stdin) keep
-    the plain exec behaviour. Neither path returns on success.
+    the plain exec behaviour. Neither path returns on success: it execs
+    into the shell, or into `command`. When running a command, pwrap's own
+    messages go to stderr so that stdout is the command's alone, and the
+    pty is used only when stdout is a terminal too, so redirected output
+    is never mixed with stderr.
     """
     from .vault import run_vault
 
-    result = prepare_project(name, verbose)
+    result = prepare_project(name, verbose, command)
+    out = sys.stdout if command is None else sys.stderr
 
     label = result.display_name
     if result.is_sandboxed:
@@ -591,17 +690,17 @@ def run_project(name: str, verbose: bool = False) -> None:
                 label += " (shared vault)"
             else:
                 label += " (vault)"
-    print(f"Loading {label}")
+    print(f"Loading {label}", file=out, flush=True)
 
     if result.verbose_info:
-        print(result.verbose_info)
+        print(result.verbose_info, file=out, flush=True)
 
     def _launch() -> None:
         if result.vault_config:
             sys.exit(run_vault(result.vault_config, result.argv))
         os.execvp(result.program, result.argv)
 
-    if os.isatty(0):
+    if os.isatty(0) and (command is None or os.isatty(1)):
         from .pty_runner import run_on_pty
 
         sys.exit(run_on_pty(_launch))
