@@ -504,6 +504,12 @@ When sandboxing is enabled:
   WSL Docker Desktop paths under `/mnt/wsl/docker-desktop*` —
   `connect()` works on ro-bound sockets, so an exposed docker socket is a
   full escape to root. Override via `writable` to enable docker access.
+- WSL interop masked on WSL: `/run/WSL` (the interop sockets) is hidden,
+  `/init` is replaced with `/dev/null` and `WSL_INTEROP` is unset. A Windows
+  program started from the sandbox runs as your Windows user, outside bwrap,
+  and can access the distro's files through `\\wsl.localhost`, bypassing the
+  blacklist. Blacklisting
+  `/mnt` does not prevent this. Set `wsl_interop = true` to allow it
 - Default template uses **deny-by-default home**: `blacklist = ["~", "/mnt"]`
   hides every dotfile and WSL Windows drives, and `whitelist` binds shell
   config and `~/.gitconfig` back read-only. Add paths to `whitelist` (ro)
@@ -541,6 +547,13 @@ and various `shared-sockets/*.sock`, all reachable with `curl --unix-socket`
 once they're visible inside the sandbox. A reachable docker socket is a full
 root escape. The socket mask covers these paths by default, but only if
 you don't re-expose them writable via `/mnt/wsl`.
+
+Windows programs (`code .`, `explorer.exe`, `clip.exe`) don't start inside the
+sandbox unless you set `wsl_interop = true` in `[sandbox]`. That also restores
+`wslpath`, which is a symlink to `/init`. Only enable it for projects that need
+it: anything in the sandbox can then run code as your Windows user, outside the
+sandbox. Binding `/run/WSL` or `/init` via `whitelist`/`writable` without it is
+an error.
 
 Run your editor from inside the sandbox if it has any capacity to run
 linters, hooks, or anything else from the project environment. A

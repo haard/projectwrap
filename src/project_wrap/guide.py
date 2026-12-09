@@ -374,6 +374,7 @@ def generate_config_toml(
     vault_mountpoint: str | None = None,
     vault_shared: bool = False,
     blacklist_mnt: bool = True,
+    wsl_interop: bool | None = None,
 ) -> str:
     """Generate a project.toml string from guided-mode answers."""
     lines: list[str] = []
@@ -415,6 +416,12 @@ def generate_config_toml(
             lines.append("")
         if unshare_net:
             lines.append("unshare_net = true    # No network access in sandbox")
+            lines.append("")
+        if wsl_interop is not None:
+            lines.append(
+                f"wsl_interop = {'true' if wsl_interop else 'false'}"
+                "    # WSL: allow starting Windows programs (runs outside the sandbox)"
+            )
             lines.append("")
         lines.append(f"clean_env = {'true' if clean_env else 'false'}"
                      "    # Clear env, pass through only essentials")
@@ -599,6 +606,7 @@ def run_guide(
     vault_mountpoint: str | None = None
     vault_shared = False
     blacklist_mnt = True
+    wsl_interop: bool | None = None
     home_in_vault = False
 
     if sandbox_enabled:
@@ -665,6 +673,18 @@ def run_guide(
                 # DNS needs resolv.conf which is a symlink into /mnt/wsl
                 wsl_resolv_whitelisted = True
                 print("    → Whitelisting /mnt/wsl/resolv.conf for DNS resolution.")
+            wsl_interop = prompter.confirm(
+                "  Run Windows programs (code ., explorer.exe, clip.exe)? "
+                "(they run outside the sandbox)",
+                default=False,
+            )
+            if wsl_interop:
+                print("    → WSL interop allowed: Windows programs run outside the sandbox")
+                print("      and can access the distro's files through \\\\wsl.localhost,")
+                print("      bypassing the blacklist.")
+                if blacklist_mnt:
+                    print("      /mnt is blacklisted, so whitelist the program directories")
+                    print("      under /mnt/c you need, or they won't be found.")
 
         # --- Q7: Clean environment ---
         clean_env = prompter.confirm(
@@ -791,6 +811,7 @@ def run_guide(
         vault_mountpoint=vault_mountpoint,
         vault_shared=vault_shared,
         blacklist_mnt=blacklist_mnt,
+        wsl_interop=wsl_interop,
     )
 
     init_content = generate_init_script(
