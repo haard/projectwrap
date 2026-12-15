@@ -444,6 +444,7 @@ directories are refused unless you pass `--force`.
 pwrap                                      # list projects
 pwrap myproject                            # launch project
 pwrap -v myproject                         # verbose output
+pwrap myproject -- make test               # run one command instead of a shell
 pwrap --guide ~/projects/myproject         # guided setup for existing folder
 pwrap --new ~/projects/myproject           # create config (name = dir basename)
 pwrap --new --shell /bin/bash ~/projects/x # specify shell
@@ -452,6 +453,45 @@ pwrap unpack myproject.pwrap.tar.gz ~/projects/myproject  # unpack on another ma
 pwrap --check-deps                         # check optional dependencies
 pwrap --version                            # show version
 ```
+
+##### Running a command #####
+
+`pwrap myproject -- <command> [args...]` runs one command in the project's
+sandbox instead of an interactive shell, for scripts, CI jobs and agents
+started by other tools. stdin and stdout pass straight through, and the exit
+code is the command's.
+
+- It is the same sandbox as the shell: same mounts, same `clean_env` and
+  `[env]`. Nothing from the calling environment gets in that wouldn't get
+  into the shell. A project without `[sandbox] enabled = true` runs the
+  command on the host, as it would the shell; the stderr banner says
+  `(sandboxed)` only when it is.
+- If the project shell is fish, the command runs from `fish -c`, which reads
+  your fish config as usual (keep its output inside `status is-interactive`,
+  or it lands on the command's stdout) and then sources `init.fish`. Otherwise it runs
+  from bash, which sources `init.bash` or `init.sh`; a project with only
+  another shell's init script (say `init.zsh`) is refused rather than run
+  without its setup.
+- If `cd` or the init script fails, the command does not run: pwrap prints
+  `pwrap: init script failed (exit N), command not run` (or the same for
+  `cd`) on stderr and exits with that status. In fish, `set`
+  keeps the status of the command before it, so an `init.fish` whose last
+  real command failed counts as failed even when it ends in `set` lines.
+- The command is exec'd, so it must be a program: functions and aliases
+  defined in the init script are not available to it, and a command name
+  starting with `-` is refused.
+- An init script must not `exit`: that ends the shell before the command
+  runs, with the init script's exit code.
+- stdout belongs to the command: pwrap's messages and init script output go
+  to stderr.
+- In a sandbox, `--new-session` is always on, whatever the config says, to
+  close the TIOCSTI hole for commands started by other tools. The command
+  then has no controlling terminal, so interactive programs lose job control;
+  use the shell for those.
+- `[encrypted]` projects are refused: the vault needs a password typed at a
+  terminal.
+- To start in a subdirectory, let the command change into it:
+  `pwrap myproject -- env -C src make`.
 
 #### Security Defaults ####
 
@@ -464,6 +504,12 @@ When sandboxing is enabled:
   WSL Docker Desktop paths under `/mnt/wsl/docker-desktop*` —
   `connect()` works on ro-bound sockets, so an exposed docker socket is a
   full escape to root. Override via `writable` to enable docker access.
+- WSL interop masked on WSL: `/run/WSL` (the interop sockets) is hidden,
+  `/init` is replaced with `/dev/null` and `WSL_INTEROP` is unset. A Windows
+  program started from the sandbox runs as your Windows user, outside bwrap,
+  and can access the distro's files through `\\wsl.localhost`, bypassing the
+  blacklist. Blacklisting
+  `/mnt` does not prevent this. Set `wsl_interop = true` to allow it
 - Default template uses **deny-by-default home**: `blacklist = ["~", "/mnt"]`
   hides every dotfile and WSL Windows drives, and `whitelist` binds shell
   config and `~/.gitconfig` back read-only. Add paths to `whitelist` (ro)
@@ -501,6 +547,13 @@ and various `shared-sockets/*.sock`, all reachable with `curl --unix-socket`
 once they're visible inside the sandbox. A reachable docker socket is a full
 root escape. The socket mask covers these paths by default, but only if
 you don't re-expose them writable via `/mnt/wsl`.
+
+Windows programs (`code .`, `explorer.exe`, `clip.exe`) don't start inside the
+sandbox unless you set `wsl_interop = true` in `[sandbox]`. That also restores
+`wslpath`, which is a symlink to `/init`. Only enable it for projects that need
+it: anything in the sandbox can then run code as your Windows user, outside the
+sandbox. Binding `/run/WSL` or `/init` via `whitelist`/`writable` without it is
+an error.
 
 Run your editor from inside the sandbox if it has any capacity to run
 linters, hooks, or anything else from the project environment. A

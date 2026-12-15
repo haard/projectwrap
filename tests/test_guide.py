@@ -983,6 +983,7 @@ class TestRunGuideWSL:
                 False,  # docker (asked because on WSL)
                 False,  # network (not isolated)
                 False,  # WSL: no /mnt access
+                False,  # WSL: no interop
                 True,   # clean env
                 False,  # vault
             ],
@@ -1016,6 +1017,7 @@ class TestRunGuideWSL:
                 False,  # docker
                 False,  # network
                 False,  # WSL: no /mnt access
+                False,  # WSL: no interop
                 True,   # clean env
                 False,  # vault
             ],
@@ -1045,6 +1047,7 @@ class TestRunGuideWSL:
                 False,  # docker (asked because on WSL)
                 False,  # network
                 True,   # WSL: need /mnt access
+                False,  # WSL: no interop
                 True,   # clean env
                 False,  # vault
             ],
@@ -1058,6 +1061,48 @@ class TestRunGuideWSL:
         assert "/mnt" not in cfg["sandbox"]["blacklist"]
         assert "~" in cfg["sandbox"]["blacklist"]
         validate_config(cfg)
+
+    @pytest.mark.parametrize("allow", [True, False])
+    def test_wsl_interop_answer_written(self, tmp_path, monkeypatch, allow):
+        """On WSL, the interop answer is written explicitly to the config."""
+        monkeypatch.setattr(guide_module, "is_wsl", lambda: True)
+        monkeypatch.setattr(guide_module, "_wsl_cache", True)
+
+        project_dir, config_dir = self._setup_project(tmp_path, monkeypatch)
+
+        prompter = ScriptedPrompter(
+            answers=["myproject", "/bin/bash"],
+            confirms=[
+                True,   # sandbox
+                False,  # docker (asked because on WSL)
+                True,   # network isolation
+                False,  # WSL: no /mnt access
+                allow,  # WSL: interop
+                True,   # clean env
+                False,  # vault
+            ],
+            multi_selects=[set()],  # whitelist
+        )
+
+        result = run_guide(str(project_dir), prompter=prompter)
+
+        with open(result / "project.toml", "rb") as f:
+            cfg = tomllib.load(f)
+        assert cfg["sandbox"]["wsl_interop"] is allow
+        validate_config(cfg)
+
+    def test_no_wsl_interop_key_off_wsl(self, tmp_path, monkeypatch):
+        """Off WSL, the guide doesn't ask about interop or write the key."""
+        project_dir, config_dir = self._setup_project(tmp_path, monkeypatch)
+        prompter = ScriptedPrompter(
+            answers=["myproject", "/bin/bash"],
+            confirms=[True, False, True, False],  # sandbox, network, clean env, vault
+            multi_selects=[set()],
+        )
+        result = run_guide(str(project_dir), prompter=prompter)
+        with open(result / "project.toml", "rb") as f:
+            cfg = tomllib.load(f)
+        assert "wsl_interop" not in cfg["sandbox"]
 
     def test_wsl_without_mnt_access_keeps_blacklist(self, tmp_path, monkeypatch):
         """On WSL without /mnt access, /mnt stays blacklisted."""
@@ -1073,6 +1118,7 @@ class TestRunGuideWSL:
                 False,  # docker (asked because on WSL)
                 False,  # network
                 False,  # WSL: no /mnt access
+                False,  # WSL: no interop
                 True,   # clean env
                 False,  # vault
             ],
@@ -1100,6 +1146,7 @@ class TestRunGuideWSL:
                 False,  # docker (asked because on WSL)
                 True,   # network isolation
                 False,  # WSL: no /mnt access
+                False,  # WSL: no interop
                 True,   # clean env
                 False,  # vault
             ],
@@ -1135,6 +1182,7 @@ class TestRunGuideWSL:
                 True,   # docker (yes, even without socket)
                 False,  # network
                 False,  # WSL: no /mnt access
+                False,  # WSL: no interop
                 True,   # clean env
                 False,  # vault
             ],
@@ -1171,6 +1219,7 @@ class TestRunGuideWSL:
                 True,   # docker
                 False,  # network
                 False,  # WSL: no /mnt access
+                False,  # WSL: no interop
                 True,   # clean env
                 False,  # vault
             ],

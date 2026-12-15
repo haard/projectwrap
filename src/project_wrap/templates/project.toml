@@ -11,9 +11,8 @@ blacklist = [                     # Paths to hide (overlaid with tmpfs)
                                   # re-exposes every host credential file
                                   # (SSH, AWS, GCP, Claude, shell history, ...)
                                   # — whitelist specific paths back below.
-    "/mnt",                       # WSL: Windows drives. Without this, cmd.exe
-                                  # and powershell.exe are callable via
-                                  # binfmt_misc interop — a full sandbox escape.
+    "/mnt",                       # WSL: Windows drives (C:\ etc. readable
+                                  # from the sandbox without this).
 ]
 whitelist = [                     # Read-only exceptions to the blacklist
     # Shell config — pick the one(s) your shell reads:
@@ -53,6 +52,10 @@ whitelist = [                     # Read-only exceptions to the blacklist
 #     # "/mnt/wsl/docker-desktop-bind-mounts/Ubuntu/docker.sock",  # WSL
 #     #                                       # (replace Ubuntu with your distro)
 # ]
+# On WSL, interop (starting Windows programs: code ., explorer.exe, clip.exe)
+# is masked by default: a Windows program runs as your Windows user, outside
+# the sandbox, and can read anything in the distro. Set true only if you need it.
+wsl_interop = false
 # unshare_net = false             # Isolate network namespace
 # unshare_pid = true              # Isolate PID namespace (default: true)
 # new_session = true              # TIOCSTI protection (auto on kernels < 6.2)

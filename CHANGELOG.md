@@ -16,6 +16,25 @@
   every bind, and `whitelist`, `writable`, the project `dir` and the vault
   `mountpoint` at or under the config dir are rejected with an error (#69) —
   `core.py:build_bwrap_args`
+- Security: on WSL, interop is masked in the sandbox by default. Before, where
+  interop is enabled, any Windows executable (anywhere in the sandbox, not just under `/mnt`) could be
+  started through binfmt_misc and `/init`, running as the Windows user outside
+  bwrap. `/run/WSL` is now tmpfs'd, `/init` is replaced with `/dev/null` and
+  `WSL_INTEROP` is unset, after every bind. **Behavior change:** `code .`,
+  `explorer.exe`, `clip.exe` and `wslpath` no longer work in the sandbox unless
+  `[sandbox] wsl_interop = true`; binding `/run/WSL` or `/init` without it is
+  rejected. The default template sets `wsl_interop = false` and `--guide` asks
+  on WSL (#67) — `core.py:build_bwrap_args`, `guide.py:run_guide`
+- Add `pwrap <project> -- <command> [args...]` to run one command in the
+  project's sandbox instead of a shell. Same mounts and environment rules as
+  the shell; stdio and exit code pass through. Runs from fish with
+  `init.fish` when that is the project shell, otherwise from bash with
+  `init.sh`. Setup is fail-closed: if `cd` or the init script fails, pwrap
+  says which on stderr and exits with its status without running the
+  command. pwrap's own output and init output go to stderr, `--new-session`
+  is always on in a sandbox, and `[encrypted]` projects are refused. With 202611.0.0's
+  pty relay, a command uses the pty only when stdin and stdout are both terminals,
+  so redirected output never has stderr mixed in. `cli.py`, `core.py`, `README.md`
 
 ## 202611.0.0
 
