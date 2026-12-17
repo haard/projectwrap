@@ -4,6 +4,7 @@ import os
 import shlex
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -1419,3 +1420,59 @@ class TestWslInteropMasked:
     def test_validate_rejects_non_bool(self):
         with pytest.raises(SystemExit, match="wsl_interop"):
             validate_config({"sandbox": {"wsl_interop": "yes"}})
+
+
+@pytest.mark.skipif(not shutil.which("fish"), reason="fish not on PATH")
+@pytest.mark.parametrize("mode", ["interactive", "command"])
+@pytest.mark.parametrize("location", ["project", "config"])
+@pytest.mark.parametrize(
+    "name", [
+        "normal folder", "trailing\\", "double\\\\slash", "before\\'after",
+        "$var (echo nope); line\n",
+    ],
+)
+def test_fish_paths_are_literal(tmp_path, mode, location, name):
+    """The real shell must reach the configured directory and source its init."""
+    project = tmp_path / (name if location == "project" else "project")
+    config = tmp_path / (name if location == "config" else "config")
+    project.mkdir()
+    config.mkdir()
+    init_script = config / "init.fish"
+    init_script.write_text("set -gx PWRAP_FISH_INIT loaded\n")
+    fish = shutil.which("fish")
+    assert fish is not None
+    if mode == "interactive":
+        argv = build_shell_argv(project, config, fish)
+        argv += ["-c", "printf '%s\\0%s\\0' $PWD $PWRAP_FISH_INIT"]
+    else:
+        argv = build_run_argv(
+            fish, project, init_script,
+            [sys.executable, "-c", (
+                "import os; print(os.getcwd() + chr(0) + "
+                "os.environ['PWRAP_FISH_INIT'] + chr(0), end='')"
+            )],
+        )
+    result = subprocess.run(argv, capture_output=True, text=True, timeout=10)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == f"{project}\0loaded\0"
+    assert result.stderr == ""
+
+
+@pytest.mark.skipif(not shutil.which("fish"), reason="fish not on PATH")
+@pytest.mark.parametrize("name", ["trailing\\", "double\\\\slash", "before\\'after"])
+def test_fish_failed_cd_reports_literal_path(tmp_path, name):
+    """A failed setup keeps its status and never runs the user's command."""
+    fish = shutil.which("fish")
+    assert fish is not None
+    missing = tmp_path / name
+    marker = tmp_path / "ran"
+    result = subprocess.run(
+        build_run_argv(fish, missing, None, ["touch", str(marker)]),
+        capture_output=True, text=True,
+    )
+    assert result.returncode == 1
+    assert result.stdout == ""
+    assert result.stderr.endswith(
+        f"pwrap: cd to {missing} failed (exit 1), command not run\n"
+    )
+    assert not marker.exists()

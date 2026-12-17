@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Preserve literal backslashes in Fish project and init-script paths for both
+  interactive shells and one-command launches. Failed setup diagnostics also
+  retain the configured path (#93).
+
 - Security: the config directory (`~/.config/pwrap`) is now hidden in every
   sandbox, as documented. Before, `whitelist`/`writable` entries at or under it
   re-exposed other projects' configs (and their cipherdirs), and a bind of an
