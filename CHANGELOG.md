@@ -14,6 +14,9 @@
   `/run/crio/crio.sock`, `/run/buildkit/buildkitd.sock`) and Docker Desktop's
   `/run/docker-cli.sock`, like the docker sockets (#70) —
   `core.py:_DOCKER_SOCKET_CANDIDATES`
+- Raise the shared-vault attach-password verifier to scrypt N=65536
+  (gocryptfs's default), from 16384. It is per-session, so nothing needs
+  migrating (#74) — `vault.py`
 - Add `[sandbox] readonly`: paths inside the project dir (or inside a
   `writable` entry) bound read-only, after every writable bind. Use it for
   files that later run in your own shell and that git does not show changes

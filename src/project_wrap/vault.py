@@ -455,10 +455,12 @@ def _attach_to_primary(config: VaultConfig, bwrap_argv: list[str]) -> int:
 
 # --- serve (primary, runs inside unshare namespace) ---
 
-_SCRYPT_N = 16384
+_SCRYPT_N = 65536  # gocryptfs's default
 _SCRYPT_R = 8
 _SCRYPT_P = 1
 _SCRYPT_KEYLEN = 32
+# scrypt needs 128 * r * N bytes (64 MiB here); hashlib's default cap is 32 MiB.
+_SCRYPT_MAXMEM = 128 * _SCRYPT_R * _SCRYPT_N + 2**20
 
 
 def _password_verifier(password: str) -> tuple[bytes, bytes]:
@@ -472,6 +474,7 @@ def _password_verifier(password: str) -> tuple[bytes, bytes]:
     digest = hashlib.scrypt(
         password.encode(), salt=salt,
         n=_SCRYPT_N, r=_SCRYPT_R, p=_SCRYPT_P, dklen=_SCRYPT_KEYLEN,
+        maxmem=_SCRYPT_MAXMEM,
     )
     return salt, digest
 
@@ -482,6 +485,7 @@ def _check_password(supplied: str, salt: bytes, digest: bytes) -> bool:
         candidate = hashlib.scrypt(
             supplied.encode(), salt=salt,
             n=_SCRYPT_N, r=_SCRYPT_R, p=_SCRYPT_P, dklen=_SCRYPT_KEYLEN,
+            maxmem=_SCRYPT_MAXMEM,
         )
     except (ValueError, UnicodeEncodeError):
         return False

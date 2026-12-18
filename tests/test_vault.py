@@ -159,6 +159,10 @@ class TestPasswordVerifier:
         salt, digest = _password_verifier("hunter2")
         assert not _check_password("\ud800", salt, digest)
 
+    def test_cost_matches_gocryptfs_default(self):
+        # The verifier must not be cheaper to brute-force than the cipherdir.
+        assert vault._SCRYPT_N >= 65536
+
     def test_plaintext_not_derivable_from_verifier(self):
         # The verifier must not contain the password itself.
         salt, digest = _password_verifier("hunter2")
