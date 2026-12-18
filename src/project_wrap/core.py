@@ -119,7 +119,8 @@ def _readonly_binds(
         entries: Raw readonly config values
         roots: (path as configured, path it is bound at) for the project dir
             and each writable entry; a readonly entry must be strictly under one
-        vault_mounts: Encrypted mountpoints, not mounted yet when this runs
+        vault_mounts: Encrypted mountpoints, not mounted yet when this runs; a
+            readonly entry must be neither under nor above one
 
     Returns:
         (paths to ro-bind, missing paths, problem descriptions)
@@ -127,6 +128,7 @@ def _readonly_binds(
     binds: list[Path] = []
     missing: list[Path] = []
     problems: list[str] = []
+    rw_paths = [bound.resolve() for _, bound in roots] + vault_mounts
     for raw in entries:
         p = expand_path(raw)
         if not p.is_absolute():
@@ -161,7 +163,14 @@ def _readonly_binds(
         if link is not None:
             problems.append(f"{p}: {link} is a symlink")
             continue
-        binds.append(bound / rel)
+        target = bound / rel
+        # A ro-bind is recursive: it would silently turn a writable entry or
+        # the vault mountpoint below it read-only.
+        covered = [rw for rw in rw_paths if target.resolve() in rw.parents]
+        if covered:
+            problems.append(f"{p}: contains {covered[0]}, which is bound writable")
+            continue
+        binds.append(target)
     return binds, missing, problems
 
 
@@ -267,7 +276,8 @@ def build_bwrap_args(
         raise SystemExit(
             f"Invalid [sandbox] readonly entries:\n{lines}\n"
             f"readonly paths must be absolute, strictly under the project dir or a "
-            f"writable entry, with no symlinks below it."
+            f"writable entry, with no symlinks below it, and must not contain a "
+            f"writable entry or the vault mountpoint."
         )
 
     # The config directory is always hidden in the sandbox (tmpfs'd after

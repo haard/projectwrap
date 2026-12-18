@@ -420,7 +420,8 @@ class TestUnpack:
 
         toml = (new_config_root / "myproj" / "project.toml").read_text()
         assert f'    "{new_dir}/.git",' in toml
-        assert f'# "{new_dir}/gone",  # path not found on host' in toml
+        assert f'    "{new_dir}/gone",' in toml
+        assert "path not found on host" not in toml
 
     def test_unpack_rejects_missing_archive(self, tmp_path):
         with pytest.raises(SystemExit, match="Archive not found"):

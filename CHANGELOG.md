@@ -7,9 +7,13 @@
   files that later run in your own shell and that git does not show changes
   to, e.g. `.git` (config, hooks), `.husky/`, `node_modules/`. Entries must be
   absolute, exist, sit strictly under the project dir or a `writable` entry
-  with no symlinks below it, and not be under the `[encrypted]` mountpoint;
-  any violation aborts. `pack`/`unpack` and `--new` handle the key like
-  `writable` (#95) — `core.py:build_bwrap_args`
+  with no symlinks below it, not contain a `writable` entry or the
+  `[encrypted]` mountpoint, and not be under that mountpoint; any violation
+  aborts. `unpack` rewrites the paths like `writable`, but `--new` and
+  `unpack` never comment out a missing `readonly` entry, so the launch aborts
+  instead of running unprotected. Existing contents are not vetted: symlinks
+  and hardlinks planted earlier keep a path writable (see README) (#95) —
+  `core.py:build_bwrap_args`
 - Security: the config directory (`~/.config/pwrap`) is now hidden in every
   sandbox, as documented. Before, `whitelist`/`writable` entries at or under it
   re-exposed other projects' configs (and their cipherdirs), and a bind of an

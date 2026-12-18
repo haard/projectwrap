@@ -1551,6 +1551,32 @@ class TestReadonly:
         with pytest.raises(SystemExit, match=r"not-mounted-yet: under the encrypted mountpoint"):
             build_bwrap_args({"readonly": [str(entry)]}, proj, rw_bind_extra=[mountpoint])
 
+    def test_ancestor_of_writable_entry_raises(self, proj):
+        cache = proj / "data" / "cache"
+        cache.mkdir(parents=True)
+        with pytest.raises(SystemExit, match=rf"(?s){proj / 'data'}: contains {cache}"):
+            build_bwrap_args(
+                {"writable": [str(cache)], "readonly": [str(proj / "data")]}, proj
+            )
+
+    def test_ancestor_of_writable_entry_via_symlinked_project_dir(self, proj, tmp_path):
+        link = tmp_path / "proj-link"
+        link.symlink_to(proj)
+        cache = proj / "data" / "cache"
+        cache.mkdir(parents=True)
+        with pytest.raises(SystemExit, match="which is bound writable"):
+            build_bwrap_args(
+                {"writable": [str(cache)], "readonly": [str(link / "data")]}, link
+            )
+
+    def test_ancestor_of_vault_mountpoint_raises(self, proj):
+        mountpoint = proj / "data" / "vault"
+        mountpoint.mkdir(parents=True)
+        with pytest.raises(SystemExit, match=rf"(?s){proj / 'data'}: contains {mountpoint}"):
+            build_bwrap_args(
+                {"readonly": [str(proj / "data")]}, proj, rw_bind_extra=[mountpoint]
+            )
+
     def test_problems_aggregated(self, proj, tmp_path):
         elsewhere = tmp_path / "elsewhere"
         elsewhere.mkdir()

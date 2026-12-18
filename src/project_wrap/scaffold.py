@@ -10,7 +10,9 @@ from pathlib import Path
 from . import core
 from .validate import validate_project_name
 
-_SCANNED_LIST_KEYS = {"blacklist", "whitelist", "writable", "readonly"}
+# readonly is not scanned: commenting out a missing readonly entry would
+# silently drop a protection; left in, the launch aborts with the missing path.
+_SCANNED_LIST_KEYS = {"blacklist", "whitelist", "writable"}
 _LIST_START_RE = re.compile(r"^\s*(\w+)\s*=\s*\[")
 _STRING_ENTRY_RE = re.compile(r'^\s*"([^"]*)"')
 
@@ -19,7 +21,7 @@ def _comment_missing_paths(
     toml_text: str,
     exists: Callable[[str], bool] | None = None,
 ) -> str:
-    """Comment out blacklist/whitelist/writable/readonly entries whose paths don't exist.
+    """Comment out blacklist/whitelist/writable entries whose paths don't exist.
 
     Line-based so template comments and formatting survive. Only uncommented
     string entries are considered; already-commented lines are left as-is.

@@ -12,8 +12,8 @@
 ~/.config/pwrap/<name>/, unpacks the project into <path>, and rewrites every
 config path that pointed inside the old project directory to the new one.
 The rewritten config is then validated: schema errors abort the unpack, and
-blacklist/writable/readonly entries that do not exist on the new host are
-commented out (same behavior as `pwrap --new`).
+blacklist/writable entries that do not exist on the new host are commented
+out (same behavior as `pwrap --new`).
 
 The vault cipherdir is ciphertext, so it is safe to move inside the archive;
 the gocryptfs password is never stored anywhere. A vault mountpoint that is
@@ -459,7 +459,7 @@ def unpack_archive(archive: str, dest: str, force: bool = False) -> Path:
     into dest, extracts the vault cipherdir, and rewrites config paths that
     pointed inside the old project directory. The rewritten config is
     validated before anything is installed: schema errors abort, and
-    blacklist/writable/readonly entries missing on this host are commented out.
+    blacklist/writable entries missing on this host are commented out.
 
     Args:
         archive: Path to a .pwrap.tar.gz archive.
