@@ -2,6 +2,8 @@
 
 import os
 import shlex
+import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -10,10 +12,12 @@ from project_wrap.core import (
     build_bwrap_args,
     build_shell_argv,
     expand_path,
+    fish_quote,
     get_config_dir,
     get_init_script,
     load_config,
     prepare_project,
+    quote_for_shell,
     redact_bwrap_args,
 )
 from project_wrap.validate import (
@@ -478,7 +482,7 @@ class TestBuildShellArgv:
 
         assert result[0] == "/usr/bin/fish"
         assert result[1] == "--init-command"
-        assert f"cd {shlex.quote(str(tmp_path / 'project'))}" in result[2]
+        assert f"cd {fish_quote(str(tmp_path / 'project'))}" in result[2]
 
     def test_bash_uses_exec_fallback(self, tmp_path):
         result = build_shell_argv(
@@ -526,7 +530,47 @@ class TestBuildShellArgv:
             shell="/usr/bin/fish",
         )
 
-        assert shlex.quote(str(project_dir)) in result[2]
+        assert fish_quote(str(project_dir)) in result[2]
+
+
+class TestFishQuote:
+    """fish_quote must round-trip through real fish."""
+
+    @pytest.mark.skipif(not shutil.which("fish"), reason="fish not on PATH")
+    @pytest.mark.parametrize("value", [
+        "/tmp/x\\", "a\\\\b", "it's", "\\'", "a'\\''b", "$HOME (echo hi) ;x",
+        "new\nline", "\\n\\t", "my project",
+    ])
+    def test_round_trips(self, value):
+        fish = shutil.which("fish")
+        assert fish is not None
+
+        result = subprocess.run(
+            [fish, "--no-config", "-c", f"printf %s {fish_quote(value)}"],
+            capture_output=True, text=True,
+        )
+
+        assert result.returncode == 0, result.stderr
+        assert result.stdout == value
+
+    @pytest.mark.skipif(not shutil.which("fish"), reason="fish not on PATH")
+    def test_init_command_cds_into_dir_ending_in_backslash(self, tmp_path):
+        project_dir = tmp_path / "x\\"
+        project_dir.mkdir()
+        fish = shutil.which("fish")
+        assert fish is not None
+        argv = build_shell_argv(project_dir, tmp_path / "config", fish)
+
+        result = subprocess.run(
+            [fish, "--no-config", "-c", argv[2] + "; pwd"], capture_output=True, text=True,
+        )
+
+        assert result.returncode == 0, result.stderr
+        assert result.stdout == f"{project_dir}\n"
+
+    def test_quote_for_shell_picks_by_shell_name(self):
+        assert quote_for_shell("/usr/bin/fish", "a\\") == "'a\\\\'"
+        assert quote_for_shell("/bin/bash", "a\\") == shlex.quote("a\\")
 
 
 class TestValidateProjectName:

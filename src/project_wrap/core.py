@@ -348,6 +348,22 @@ def get_init_script(config_dir: Path, shell: str) -> Path | None:
     return None
 
 
+def fish_quote(s: str) -> str:
+    """Quote s as one literal word for fish.
+
+    Inside fish single quotes, backslash still escapes backslash and single quote,
+    so shlex.quote (POSIX) is not enough: a trailing backslash unbalances the quotes.
+    """
+    return "'" + s.replace("\\", "\\\\").replace("'", "\\'") + "'"
+
+
+def quote_for_shell(shell: str, s: str) -> str:
+    """Quote s as one literal word for the shell at path `shell`."""
+    if Path(shell).name == "fish":
+        return fish_quote(s)
+    return shlex.quote(s)
+
+
 def _build_init_commands(
     project_dir: Path,
     config_dir: Path,
@@ -359,11 +375,11 @@ def _build_init_commands(
     """
     commands: list[str] = []
 
-    commands.append(f"cd {shlex.quote(str(project_dir))}")
+    commands.append(f"cd {quote_for_shell(shell, str(project_dir))}")
 
     # Custom init script
     if init_script := get_init_script(config_dir, shell):
-        commands.append(f"source {shlex.quote(str(init_script))}")
+        commands.append(f"source {quote_for_shell(shell, str(init_script))}")
 
     return commands
 

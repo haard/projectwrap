@@ -10,6 +10,9 @@
   every bind, and `whitelist`, `writable`, the project `dir` and the vault
   `mountpoint` at or under the config dir are rejected with an error (#69) —
   `core.py:build_bwrap_args`
+- Fix: fish projects whose dir or init script path contains a backslash failed to `cd`/source
+  init (fish treats `\\` and `\'` as escapes inside single quotes). Paths are now quoted for
+  fish (#93) — `core.py:fish_quote`
 
 ## 202611.0.0
 
