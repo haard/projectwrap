@@ -9,6 +9,11 @@
   directory (not a symlink), owned by you, mode 700, or the launch aborts.
   Sessions started before the upgrade keep their locks in `/tmp`, so a new
   session won't detect them (#14) — `vault.py:_runtime_dir`
+- Security: also mask rootful podman, containerd, CRI-O and BuildKit sockets
+  (`/run/podman/podman.sock`, `/run/containerd/containerd.sock`,
+  `/run/crio/crio.sock`, `/run/buildkit/buildkitd.sock`) and Docker Desktop's
+  `/run/docker-cli.sock`, like the docker sockets (#70) —
+  `core.py:_DOCKER_SOCKET_CANDIDATES`
 - Add `[sandbox] readonly`: paths inside the project dir (or inside a
   `writable` entry) bound read-only, after every writable bind. Use it for
   files that later run in your own shell and that git does not show changes

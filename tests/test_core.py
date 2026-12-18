@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from project_wrap.core import (
+    _DOCKER_SOCKET_CANDIDATES,
     RUN_SHELL,
     ProjectExec,
     build_bwrap_args,
@@ -182,6 +183,41 @@ class TestBuildBwrapArgs:
         assert result[idx - 1] == "/dev/null"
         assert result[idx - 2] == "--ro-bind"
         assert str(absent) not in result
+
+    def test_container_engine_sockets_listed(self):
+        # Imported at module load, before conftest empties the list.
+        for sock in (
+            "/run/docker-cli.sock",
+            "/run/podman/podman.sock",
+            "/run/containerd/containerd.sock",
+            "/run/crio/crio.sock",
+            "/run/buildkit/buildkitd.sock",
+        ):
+            assert sock in _DOCKER_SOCKET_CANDIDATES
+
+    def test_container_engine_sockets_masked(self, tmp_path, monkeypatch):
+        socks = []
+        for rel in (
+            "podman/podman.sock",
+            "containerd/containerd.sock",
+            "crio/crio.sock",
+            "buildkit/buildkitd.sock",
+        ):
+            sock = tmp_path / "run" / rel
+            sock.parent.mkdir(parents=True)
+            sock.touch()
+            socks.append(sock)
+
+        monkeypatch.setattr(
+            "project_wrap.core._DOCKER_SOCKET_CANDIDATES",
+            [str(s) for s in socks],
+        )
+        result = build_bwrap_args({}, tmp_path)
+
+        for sock in socks:
+            idx = result.index(os.path.realpath(str(sock)))
+            assert result[idx - 1] == "/dev/null"
+            assert result[idx - 2] == "--ro-bind"
 
     def test_docker_socket_glob_expansion(self, tmp_path, monkeypatch):
         shared = tmp_path / "shared-sockets"
