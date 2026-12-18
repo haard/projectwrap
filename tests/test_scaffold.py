@@ -247,6 +247,13 @@ class TestCommentMissingPaths:
 
         assert result.count("#") == 1
 
+    def test_keeps_missing_readonly_entry(self, tmp_path):
+        """Commenting out a readonly entry would silently drop a protection."""
+        missing = tmp_path / "nope"
+        toml = f'[sandbox]\nreadonly = [\n    "{missing}",\n]\n'
+
+        assert _comment_missing_paths(toml) == toml
+
     def test_preserves_valid_toml(self, tmp_path):
         import tomllib as _toml
 

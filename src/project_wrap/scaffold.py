@@ -10,6 +10,8 @@ from pathlib import Path
 from . import core
 from .validate import validate_project_name
 
+# readonly is not scanned: commenting out a missing readonly entry would
+# silently drop a protection; left in, the launch aborts with the missing path.
 _SCANNED_LIST_KEYS = {"blacklist", "whitelist", "writable"}
 _LIST_START_RE = re.compile(r"^\s*(\w+)\s*=\s*\[")
 _STRING_ENTRY_RE = re.compile(r'^\s*"([^"]*)"')

@@ -103,6 +103,7 @@ _SCHEMA: dict[str, dict[str, type] | None] = {
         "new_session": bool,
         "clean_env": bool,
         "writable": list,
+        "readonly": list,
         "wsl_interop": bool,
     },
     "encrypted": {"cipherdir": str, "mountpoint": str, "shared": bool},

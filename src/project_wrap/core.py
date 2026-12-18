@@ -108,6 +108,72 @@ def load_config(name: str) -> dict[str, Any]:
 
 
 
+def _readonly_binds(
+    entries: list[str],
+    roots: list[tuple[Path, Path]],
+    vault_mounts: list[Path],
+) -> tuple[list[Path], list[Path], list[str]]:
+    """Check [sandbox] readonly entries and map them to the paths to ro-bind.
+
+    Args:
+        entries: Raw readonly config values
+        roots: (path as configured, path it is bound at) for the project dir
+            and each writable entry; a readonly entry must be strictly under one
+        vault_mounts: Encrypted mountpoints, not mounted yet when this runs; a
+            readonly entry must be neither under nor above one
+
+    Returns:
+        (paths to ro-bind, missing paths, problem descriptions)
+    """
+    binds: list[Path] = []
+    missing: list[Path] = []
+    problems: list[str] = []
+    rw_paths = [bound.resolve() for _, bound in roots] + vault_mounts
+    for raw in entries:
+        p = expand_path(raw)
+        if not p.is_absolute():
+            problems.append(f"{raw}: must be absolute")
+            continue
+        if ".." in p.parts:
+            problems.append(f"{p}: must not contain '..'")
+            continue
+        resolved = p.resolve()
+        if any(resolved == m or m in resolved.parents for m in vault_mounts):
+            problems.append(
+                f"{p}: under the encrypted mountpoint, which is not supported "
+                f"(the vault is mounted after the sandbox is set up)"
+            )
+            continue
+        if not p.exists():
+            missing.append(p)
+            continue
+        under = [(configured, bound) for configured, bound in roots if configured in p.parents]
+        if not under:
+            problems.append(f"{p}: not under the project dir or a writable entry")
+            continue
+        # Innermost root, so a symlinked writable entry inside the project dir
+        # is not itself reported as a symlink.
+        configured, bound = max(under, key=lambda root: len(root[0].parts))
+        rel = p.relative_to(configured)
+        # Anything under a root is writable from inside the sandbox, so a
+        # symlink here may have been planted by an earlier session: following
+        # it would protect the wrong path.
+        prefixes = [configured.joinpath(*rel.parts[: i + 1]) for i in range(len(rel.parts))]
+        link = next((prefix for prefix in prefixes if prefix.is_symlink()), None)
+        if link is not None:
+            problems.append(f"{p}: {link} is a symlink")
+            continue
+        target = bound / rel
+        # A ro-bind is recursive: it would silently turn a writable entry or
+        # the vault mountpoint below it read-only.
+        covered = [rw for rw in rw_paths if target.resolve() in rw.parents]
+        if covered:
+            problems.append(f"{p}: contains {covered[0]}, which is bound writable")
+            continue
+        binds.append(target)
+    return binds, missing, problems
+
+
 def build_bwrap_args(
     sandbox: dict[str, Any],
     project_dir: Path,
@@ -194,11 +260,24 @@ def build_bwrap_args(
             missing.append(("writable", p))
         else:
             writable_expanded.append(p)
+    readonly_roots = [(project_dir, project_dir)] + [(p, p.resolve()) for p in writable_expanded]
+    readonly_paths, readonly_missing, readonly_problems = _readonly_binds(
+        sandbox.get("readonly", []), readonly_roots, list(rw_bind_extra or [])
+    )
+    missing += [("readonly", p) for p in readonly_missing]
     if missing:
         lines = "\n".join(f"  [{kind}] {p}" for kind, p in missing)
         raise SystemExit(
             f"Config references paths that do not exist on this host:\n{lines}\n"
             f"Fix your config (comment out the missing entries or adjust the paths)."
+        )
+    if readonly_problems:
+        lines = "\n".join(f"  {problem}" for problem in readonly_problems)
+        raise SystemExit(
+            f"Invalid [sandbox] readonly entries:\n{lines}\n"
+            f"readonly paths must be absolute, strictly under the project dir or a "
+            f"writable entry, with no symlinks below it, and must not contain a "
+            f"writable entry or the vault mountpoint."
         )
 
     # The config directory is always hidden in the sandbox (tmpfs'd after
@@ -209,6 +288,7 @@ def build_bwrap_args(
     bind_requests += [("whitelist", expand_path(p)) for p in sandbox.get("whitelist", [])]
     bind_requests += [("writable", p) for p in writable_expanded]
     bind_requests += [("encrypted mountpoint", p) for p in rw_bind_extra or []]
+    bind_requests += [("readonly", p) for p in readonly_paths]
     inside_config = [
         (kind, p)
         for kind, p in bind_requests
@@ -310,6 +390,12 @@ def build_bwrap_args(
     # Bind-mount extra read-write paths (e.g. writeback archive)
     for path in rw_bind_extra or []:
         args.extend(["--bind", str(path), str(path)])
+
+    # Read-only paths inside the project dir or a writable entry. bwrap applies
+    # mounts in argument order, so this must come after every writable bind
+    # above, which would otherwise cover them.
+    for path in readonly_paths:
+        args.extend(["--ro-bind", str(path), str(path)])
 
     # Always hide the config directory (prevents reading other project configs
     # or modifying sandbox rules from inside the sandbox). bwrap applies mounts

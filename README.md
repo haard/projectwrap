@@ -161,7 +161,9 @@ set -gx GIT_SSH_COMMAND "ssh -i ~/.ssh/myproject_ed25519 -o IdentitiesOnly=yes"
 
 The config directory (`~/.config/pwrap`) is always blacklisted automatically — code
 inside the sandbox cannot read own or other project configs. The project directory
-is always whitelisted and writable, even if a parent is blacklisted.
+is always whitelisted and writable, even if a parent is blacklisted; only paths listed
+in `readonly` (see [Protect `.git` from an agent](#protect-git-from-an-agent)) are
+read-only inside it.
 
 ##### Encrypted AI chat history #####
 
@@ -303,6 +305,61 @@ HOME = "~/projects/agent-project/vault/.home"
 
 Now all agent data is encrypted at rest and automatically locked when the sandbox exits.
 
+##### Protect `.git` from an agent #####
+
+Some paths in a checkout hold code that later runs in your own, unsandboxed shell, and git does
+not show changes to them: `.git/config` (`core.hooksPath`, `core.fsmonitor`, aliases, filter
+drivers), `.git/hooks`, husky's `.husky/`, `node_modules/` or a venv inside the project. The
+project dir is writable, so code in the sandbox can change them. `readonly` binds paths inside
+the project dir (or inside a `writable` entry) read-only:
+
+```toml
+[sandbox]
+enabled = true
+readonly = [
+    "~/projects/myproject/.git",
+    "~/projects/myproject/.husky",
+]
+```
+
+Protect all of `.git`: a mountpoint can't be renamed, so this also stops the sandbox from
+renaming `.git` away and creating a new one. `git commit` then fails inside the sandbox; commit
+from your own shell. Listing only `.git/config` and `.git/hooks` does **not** protect them: the
+sandbox can rename `.git` (the binds move with it) and create a new `.git` with its own config
+and hooks.
+
+Entries must exist and be absolute paths strictly under the project dir or a `writable` entry,
+with no symlinks between that dir and the entry (anything there is writable from the sandbox, so
+a symlink may have been planted by an earlier session). Entries under the `[encrypted]`
+mountpoint are not supported: the vault is mounted after the sandbox is set up. An entry must
+not contain a `writable` entry or the vault mountpoint either, since the read-only bind would
+cover it. Any violation aborts the launch, and so does a missing entry: `pwrap --new` and
+`pwrap unpack` never comment out `readonly` entries.
+
+`readonly` stops writes from the sandbox from then on; it does not vet what is already there.
+Content an earlier session changed stays as it is, and two kinds of link keep a protected path
+writable:
+
+- a symlink inside the entry pointing at a writable file (e.g.
+  `.git/hooks/pre-commit -> ../../scripts/pc`): the sandbox edits the target;
+- a hardlink to a protected file elsewhere in the project (`ln .git/config notes.txt`): the
+  read-only bind covers the path, not the file, so writing `notes.txt` changes `.git/config`.
+
+Add `readonly` on a fresh checkout, or check first:
+
+```bash
+find ~/projects/myproject/.git -type l                  # symlinks
+find ~/projects/myproject/.git -type f -links +1        # hardlinked files
+```
+
+`git clone --local` hardlinks `.git/objects` to the source repo; that's harmless when the source
+is outside the sandbox.
+
+This only protects the paths you list. Other files that your own tools act on, such as `.envrc`
+(direnv), `mise.toml`/`.tool-versions`, and `.vscode/` or `.idea/` settings, stay writable
+unless listed. The checks run before bwrap starts, so a sandbox session of the same project that
+is already running could swap a checked path for a symlink in between.
+
 ##### Encrypted vault, minimal sandbox rules #####
 
 Minimal sandbox configuration — no custom blacklists or whitelists, no
@@ -396,7 +453,7 @@ The config sections:
 | Section | Purpose |
 |---|---|
 | `[project]` | name, dir, shell |
-| `[sandbox]` | blacklist, whitelist, writable, namespace options |
+| `[sandbox]` | blacklist, whitelist, writable, readonly, namespace options |
 | `[env]` | environment variables, set before the shell starts |
 | `[encrypted]` | gocryptfs cipherdir, mountpoint, shared mode |
 
@@ -525,7 +582,9 @@ code is the command's.
 
 When sandboxing is enabled:
 
-- Home is **bound read-only**; only the project directory is writable
+- Home is **bound read-only**; only the project directory is writable, except
+  paths listed in `readonly` (opt-in, see
+  [Protect `.git` from an agent](#protect-git-from-an-agent))
 - Config directory (`~/.config/pwrap`) is always blacklisted
 - Docker sockets masked at `/run/docker.sock`, `/var/run/docker.sock`,
   `~/.docker/desktop/docker-cli.sock`, `~/.docker/run/docker.sock`, and the
@@ -555,7 +614,7 @@ When sandboxing is enabled:
 - XDG runtime directory isolated (D-Bus, Wayland, keyring sockets)
 - Sandbox dies with parent process
 - Encrypted volumes mount in isolated namespace (invisible on host)
-- Writable and blacklist paths must exist on the host; missing entries
+- Writable, blacklist and readonly paths must exist on the host; missing entries
   abort with a single aggregated error listing every missing path
 
 ##### WSL users #####

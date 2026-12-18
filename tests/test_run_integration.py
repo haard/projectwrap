@@ -81,3 +81,26 @@ def test_failing_init_stops_the_command(project):
     assert result.returncode == 1
     assert "init-ran" in result.stderr
     assert result.stdout == ""
+
+
+def test_readonly_paths_cannot_be_changed_or_swapped(project):
+    env, conf_dir, work = project
+    git = work / ".git"
+    (git / "hooks").mkdir(parents=True)
+    (git / "config").write_text("[core]\n")
+    (work / "src").mkdir()
+    config = conf_dir / "project.toml"
+    config.write_text(config.read_text() + f'readonly = ["{git}"]\n')
+
+    script = (
+        "echo x >> .git/config && echo config-written; "
+        "touch .git/hooks/post-checkout && echo hook-written; "
+        "mv .git .git-old && echo renamed; "
+        "touch src/ok && echo project-writable"
+    )
+    result = _pwrap(env, "runproj", "--", "sh", "-c", script)
+
+    assert result.stdout == "project-writable\n"
+    assert (git / "config").read_text() == "[core]\n"
+    assert not (git / "hooks" / "post-checkout").exists()
+    assert git.is_dir()
