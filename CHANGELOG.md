@@ -5,6 +5,18 @@
 - Preserve literal backslashes in Fish project and init-script paths for both
   interactive shells and one-command launches. Failed setup diagnostics also
   retain the configured path (#93).
+- Add `[sandbox] readonly`: paths inside the project dir (or inside a
+  `writable` entry) bound read-only, after every writable bind. Use it for
+  files that later run in your own shell and that git does not show changes
+  to, e.g. `.git` (config, hooks), `.husky/`, `node_modules/`. Entries must be
+  absolute, exist, sit strictly under the project dir or a `writable` entry
+  with no symlinks below it, not contain a `writable` entry or the
+  `[encrypted]` mountpoint, and not be under that mountpoint; any violation
+  aborts. `unpack` rewrites the paths like `writable`, but `--new` and
+  `unpack` never comment out a missing `readonly` entry, so the launch aborts
+  instead of running unprotected. Existing contents are not vetted: symlinks
+  and hardlinks planted earlier keep a path writable (see README) (#95) —
+  `core.py:build_bwrap_args`
 - Defer tmux window renaming until project preparation and PTY setup have
   completed. Missing dependencies or invalid sandbox paths no longer leave
   the window named after a project that failed to launch. Preserve the host

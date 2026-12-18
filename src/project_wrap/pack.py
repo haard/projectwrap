@@ -50,7 +50,7 @@ _KEY_VALUE_RE = re.compile(r"^(\s*)(\w+)\s*=\s*(.*)$")
 _STRING_RE = re.compile(r'"([^"]*)"')
 
 # [sandbox] keys whose list entries are host paths
-_PATH_LIST_KEYS = {"blacklist", "whitelist", "writable"}
+_PATH_LIST_KEYS = {"blacklist", "whitelist", "writable", "readonly"}
 
 
 # --- manifest ---
@@ -212,7 +212,7 @@ def _rewrite_config_paths(
 
     Line-based so comments and formatting survive. Handles:
     - [project] dir (always replaced with the new project dir)
-    - [sandbox] blacklist/whitelist/writable entries (single- and multi-line)
+    - [sandbox] blacklist/whitelist/writable/readonly entries (single- and multi-line)
     - [encrypted] cipherdir/mountpoint
     - [env] values
 

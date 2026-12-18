@@ -638,6 +638,13 @@ class TestValidateConfig:
         with pytest.raises(SystemExit, match="all items must be strings"):
             validate_config({"sandbox": {"blacklist": [1, 2]}})
 
+    def test_accepts_readonly_list(self):
+        validate_config({"sandbox": {"readonly": ["~/proj/.git"]}})
+
+    def test_rejects_readonly_non_list(self):
+        with pytest.raises(SystemExit, match=r"readonly: expected list"):
+            validate_config({"sandbox": {"readonly": "~/proj/.git"}})
+
     def test_rejects_non_table_section(self):
         with pytest.raises(SystemExit, match="must be a table"):
             validate_config({"project": "not a table"})
@@ -1549,6 +1556,176 @@ class TestWslInteropMasked:
     def test_validate_rejects_non_bool(self):
         with pytest.raises(SystemExit, match="wsl_interop"):
             validate_config({"sandbox": {"wsl_interop": "yes"}})
+
+    def test_rejects_readonly_of_masked_paths(self, wsl, tmp_path):
+        interop_dir, _ = wsl
+        sandbox = {"writable": [str(interop_dir.parent)], "readonly": [str(interop_dir)]}
+        with pytest.raises(SystemExit, match=r"\[readonly\].*\n.*wsl_interop = true"):
+            build_bwrap_args(sandbox, tmp_path / "proj")
+
+
+class TestReadonly:
+    """[sandbox] readonly: read-only binds inside the project dir (#95)."""
+
+    @pytest.fixture
+    def proj(self, tmp_path):
+        proj = tmp_path / "proj"
+        (proj / ".git" / "hooks").mkdir(parents=True)
+        (proj / ".git" / "config").write_text("[core]\n")
+        return proj
+
+    _idx = staticmethod(TestConfigDirHidden._mount_index)
+
+    def test_ro_bind_after_project_dir(self, proj):
+        git = proj / ".git"
+        args = build_bwrap_args({"readonly": [str(git)]}, proj)
+        assert self._idx(args, "--ro-bind", git) > self._idx(args, "--bind", proj)
+
+    def test_file_entry(self, proj):
+        config = proj / ".git" / "config"
+        args = build_bwrap_args({"readonly": [str(config)]}, proj)
+        assert self._idx(args, "--ro-bind", config) > self._idx(args, "--bind", proj)
+
+    def test_tilde_expanded(self, proj, monkeypatch):
+        monkeypatch.setenv("HOME", str(proj.parent))
+        args = build_bwrap_args({"readonly": ["~/proj/.git"]}, proj)
+        assert self._idx(args, "--ro-bind", proj / ".git") is not None
+
+    def test_after_vault_and_before_config_tmpfs(self, proj, tmp_path, monkeypatch):
+        config_dir = tmp_path / "cfg" / "pwrap"
+        config_dir.mkdir(parents=True)
+        monkeypatch.setattr("project_wrap.core.get_config_dir", lambda: config_dir)
+        vault = tmp_path / "vault"
+        vault.mkdir()
+        git = proj / ".git"
+
+        args = build_bwrap_args({"readonly": [str(git)]}, proj, rw_bind_extra=[vault])
+
+        ro = self._idx(args, "--ro-bind", git)
+        assert ro > self._idx(args, "--bind", vault)
+        tmpfs = args.index(str(config_dir))
+        assert args[tmpfs - 1] == "--tmpfs"
+        assert ro < tmpfs
+
+    def test_under_writable_entry(self, proj, tmp_path):
+        shared = tmp_path / "shared"
+        (shared / "sub").mkdir(parents=True)
+        args = build_bwrap_args(
+            {"writable": [str(shared)], "readonly": [str(shared / "sub")]}, proj
+        )
+        assert self._idx(args, "--ro-bind", shared / "sub") > self._idx(args, "--bind", shared)
+
+    def test_under_symlinked_writable_entry_binds_target(self, proj, tmp_path):
+        real = tmp_path / "real"
+        (real / "sub").mkdir(parents=True)
+        link = tmp_path / "link"
+        link.symlink_to(real)
+        args = build_bwrap_args(
+            {"writable": [str(link)], "readonly": [str(link / "sub")]}, proj
+        )
+        assert self._idx(args, "--ro-bind", real / "sub") > self._idx(args, "--bind", real)
+
+    def test_missing_paths_aggregated(self, proj):
+        miss_ro = proj / "nope"
+        miss_wr = proj / "nope_wr"
+        with pytest.raises(SystemExit) as exc:
+            build_bwrap_args({"readonly": [str(miss_ro)], "writable": [str(miss_wr)]}, proj)
+        msg = str(exc.value)
+        assert f"[readonly] {miss_ro}" in msg
+        assert f"[writable] {miss_wr}" in msg
+
+    def test_outside_project_dir_raises(self, proj, tmp_path):
+        elsewhere = tmp_path / "elsewhere"
+        elsewhere.mkdir()
+        with pytest.raises(SystemExit, match=rf"(?s){elsewhere}.*not under the project dir"):
+            build_bwrap_args({"readonly": [str(elsewhere)]}, proj)
+
+    def test_equal_to_project_dir_raises(self, proj):
+        with pytest.raises(SystemExit, match="not under the project dir"):
+            build_bwrap_args({"readonly": [str(proj)]}, proj)
+
+    def test_equal_to_writable_entry_raises(self, proj, tmp_path):
+        shared = tmp_path / "shared"
+        shared.mkdir()
+        with pytest.raises(SystemExit, match="not under the project dir"):
+            build_bwrap_args({"writable": [str(shared)], "readonly": [str(shared)]}, proj)
+
+    def test_relative_path_raises(self, proj, monkeypatch):
+        monkeypatch.chdir(proj)
+        with pytest.raises(SystemExit, match=r"\.git: must be absolute"):
+            build_bwrap_args({"readonly": [".git"]}, proj)
+
+    def test_dotdot_raises(self, proj, tmp_path):
+        (tmp_path / "elsewhere").mkdir()
+        sneaky = proj / ".." / "elsewhere"
+        with pytest.raises(SystemExit, match=r"(?s)\.\..*elsewhere"):
+            build_bwrap_args({"readonly": [str(sneaky)]}, proj)
+
+    @pytest.mark.parametrize("rel", ["link", "link/hooks"])
+    def test_symlink_in_path_raises(self, proj, rel):
+        (proj / "link").symlink_to(proj / ".git")
+        with pytest.raises(SystemExit, match=r"(?s)symlink.*link"):
+            build_bwrap_args({"readonly": [str(proj / rel)]}, proj)
+
+    def test_symlink_out_of_project_raises(self, proj, tmp_path):
+        outside = tmp_path / "outside"
+        outside.mkdir()
+        (proj / "out").symlink_to(outside)
+        with pytest.raises(SystemExit, match="symlink"):
+            build_bwrap_args({"readonly": [str(proj / "out")]}, proj)
+
+    def test_under_vault_mountpoint_raises(self, proj):
+        mountpoint = proj / "vault"
+        mountpoint.mkdir()
+        entry = mountpoint / "not-mounted-yet"
+        with pytest.raises(SystemExit, match=r"not-mounted-yet: under the encrypted mountpoint"):
+            build_bwrap_args({"readonly": [str(entry)]}, proj, rw_bind_extra=[mountpoint])
+
+    def test_ancestor_of_writable_entry_raises(self, proj):
+        cache = proj / "data" / "cache"
+        cache.mkdir(parents=True)
+        with pytest.raises(SystemExit, match=rf"(?s){proj / 'data'}: contains {cache}"):
+            build_bwrap_args(
+                {"writable": [str(cache)], "readonly": [str(proj / "data")]}, proj
+            )
+
+    def test_ancestor_of_writable_entry_via_symlinked_project_dir(self, proj, tmp_path):
+        link = tmp_path / "proj-link"
+        link.symlink_to(proj)
+        cache = proj / "data" / "cache"
+        cache.mkdir(parents=True)
+        with pytest.raises(SystemExit, match="which is bound writable"):
+            build_bwrap_args(
+                {"writable": [str(cache)], "readonly": [str(link / "data")]}, link
+            )
+
+    def test_ancestor_of_vault_mountpoint_raises(self, proj):
+        mountpoint = proj / "data" / "vault"
+        mountpoint.mkdir(parents=True)
+        with pytest.raises(SystemExit, match=rf"(?s){proj / 'data'}: contains {mountpoint}"):
+            build_bwrap_args(
+                {"readonly": [str(proj / "data")]}, proj, rw_bind_extra=[mountpoint]
+            )
+
+    def test_problems_aggregated(self, proj, tmp_path):
+        elsewhere = tmp_path / "elsewhere"
+        elsewhere.mkdir()
+        (proj / "link").symlink_to(proj / ".git")
+        with pytest.raises(SystemExit) as exc:
+            build_bwrap_args(
+                {"readonly": [str(elsewhere), str(proj / "link")]}, proj
+            )
+        msg = str(exc.value)
+        assert str(elsewhere) in msg
+        assert str(proj / "link") in msg
+
+    def test_inside_config_dir_raises(self, tmp_path, monkeypatch):
+        home = tmp_path / "home"
+        config_dir = home / ".config" / "pwrap"
+        (config_dir / "other").mkdir(parents=True)
+        monkeypatch.setattr("project_wrap.core.get_config_dir", lambda: config_dir)
+        with pytest.raises(SystemExit, match=r"\[readonly\] .*pwrap"):
+            build_bwrap_args({"readonly": [str(config_dir / "other")]}, home)
 
 
 @pytest.mark.skipif(not shutil.which("fish"), reason="fish not on PATH")
