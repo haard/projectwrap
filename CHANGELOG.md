@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Defer tmux window renaming until project preparation and PTY setup have
+  completed. Missing dependencies or invalid sandbox paths no longer leave
+  the window named after a project that failed to launch. Preserve the host
+  tmux environment and target pane even when project environment variables
+  or the active window change before launch. This does not
+  restore the name after a later exec or vault-launch failure — `core.py`
 - Security: the config directory (`~/.config/pwrap`) is now hidden in every
   sandbox, as documented. Before, `whitelist`/`writable` entries at or under it
   re-exposed other projects' configs (and their cipherdirs), and a bind of an
