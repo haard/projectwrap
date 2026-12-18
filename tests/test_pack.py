@@ -399,6 +399,29 @@ class TestUnpack:
         assert f'"{new_dir}/node_modules"' in toml
         assert "path not found on host" not in toml
 
+    def test_unpack_rewrites_readonly_paths(self, workspace, tmp_path, monkeypatch):
+        config_root, project_dir = workspace
+        toml_extra = (
+            f'readonly = [\n    "{project_dir}/.git",\n    "{project_dir}/gone",\n]\n'
+        )
+        make_project(config_root, "myproj", project_dir, toml_extra=toml_extra)
+        (project_dir / ".git").mkdir()
+        (project_dir / ".git" / "HEAD").write_text("ref: refs/heads/main\n")
+        archive = tmp_path / "myproj.pwrap.tar.gz"
+        pack_project("myproj", output=str(archive))
+        new_config_root = tmp_path / "newconfig"
+        new_config_root.mkdir()
+        monkeypatch.setattr(
+            "project_wrap.core.get_config_dir", lambda: new_config_root
+        )
+        new_dir = tmp_path / "newhome" / "myproj"
+
+        unpack_archive(str(archive), str(new_dir))
+
+        toml = (new_config_root / "myproj" / "project.toml").read_text()
+        assert f'    "{new_dir}/.git",' in toml
+        assert f'# "{new_dir}/gone",  # path not found on host' in toml
+
     def test_unpack_rejects_missing_archive(self, tmp_path):
         with pytest.raises(SystemExit, match="Archive not found"):
             unpack_archive(str(tmp_path / "nope.tar.gz"), str(tmp_path / "dest"))
