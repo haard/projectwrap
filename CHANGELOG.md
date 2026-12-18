@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Preserve literal backslashes in Fish project and init-script paths for both
+  interactive shells and one-command launches. Failed setup diagnostics also
+  retain the configured path (#93).
 - Add `[sandbox] readonly`: paths inside the project dir (or inside a
   `writable` entry) bound read-only, after every writable bind. Use it for
   files that later run in your own shell and that git does not show changes

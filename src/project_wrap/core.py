@@ -479,6 +479,16 @@ def get_init_script(config_dir: Path, shell: str) -> Path | None:
     return None
 
 
+def _quote_for_shell(value: str, shell_name: str) -> str:
+    """Quote a literal word for the selected shell."""
+    quoted = shlex.quote(value)
+    if shell_name == "fish":
+        # shlex puts words containing backslashes in single quotes, where fish
+        # still treats backslash-backslash and backslash-quote as escapes.
+        quoted = quoted.replace("\\", "\\\\")
+    return quoted
+
+
 def _build_init_commands(
     project_dir: Path,
     config_dir: Path,
@@ -489,12 +499,13 @@ def _build_init_commands(
     Returns list of shell commands — does NOT include the final exec/shell launch.
     """
     commands: list[str] = []
+    shell_name = Path(shell).name
 
-    commands.append(f"cd {shlex.quote(str(project_dir))}")
+    commands.append(f"cd {_quote_for_shell(str(project_dir), shell_name)}")
 
     # Custom init script
     if init_script := get_init_script(config_dir, shell):
-        commands.append(f"source {shlex.quote(str(init_script))}")
+        commands.append(f"source {_quote_for_shell(str(init_script), shell_name)}")
 
     return commands
 
@@ -527,8 +538,8 @@ RUN_SHELL = "/bin/bash"
 
 def _run_step_guard(shell_name: str, step: str) -> str:
     """Shell code that reports a failed setup step on stderr and exits with its status."""
-    fmt = shlex.quote("pwrap: %s failed (exit %d), command not run\\n")
-    step = shlex.quote(step)
+    fmt = _quote_for_shell("pwrap: %s failed (exit %d), command not run\\n", shell_name)
+    step = _quote_for_shell(step, shell_name)
     if shell_name == "fish":
         return (
             "; or begin; set -l _pwrap_rc $status;"
@@ -558,10 +569,10 @@ def build_run_argv(
     fish). It is the project's own config, so this is not a boundary.
     """
     shell_name = Path(shell).name
-    quoted_dir = shlex.quote(str(project_dir))
+    quoted_dir = _quote_for_shell(str(project_dir), shell_name)
     steps = [f"cd {quoted_dir}" + _run_step_guard(shell_name, f"cd to {project_dir}")]
     init_step = (
-        f"source {shlex.quote(str(init_script))} >&2"
+        f"source {_quote_for_shell(str(init_script), shell_name)} >&2"
         + _run_step_guard(shell_name, "init script")
         if init_script is not None
         else None
