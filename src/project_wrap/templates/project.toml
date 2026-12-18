@@ -52,6 +52,15 @@ whitelist = [                     # Read-only exceptions to the blacklist
 #     # "/mnt/wsl/docker-desktop-bind-mounts/Ubuntu/docker.sock",  # WSL
 #     #                                       # (replace Ubuntu with your distro)
 # ]
+# readonly = [                    # Read-only paths inside the project dir (or a
+#                                 # writable entry): files that later run in your
+#                                 # own shell, outside the sandbox. Absolute
+#                                 # paths, no symlinks.
+#     "{dir}/.git",               # git config + hooks. git commit then fails in
+#                                 # the sandbox; to keep it, list .git/config
+#                                 # and .git/hooks instead.
+#     # "{dir}/.husky",           # husky hooks
+# ]
 # On WSL, interop (starting Windows programs: code ., explorer.exe, clip.exe)
 # is masked by default: a Windows program runs as your Windows user, outside
 # the sandbox, and can read anything in the distro. Set true only if you need it.
