@@ -1,0 +1,51 @@
+name: Bug report
+description: Something in pwrap does not work as documented.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Security issues (sandbox escapes, leaked secrets) must **not** be reported here.
+        Use [private vulnerability reporting](https://github.com/haard/projectwrap/security/advisories/new) instead.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. pwrap --new myproject ~/projects/myproject
+        2. ...
+    validations:
+      required: true
+  - type: textarea
+    id: config
+    attributes:
+      label: project.toml (redacted)
+      description: Remove secrets, usernames and paths you do not want to share.
+      render: toml
+  - type: textarea
+    id: output
+    attributes:
+      label: Output
+      description: Output of the failing command, ideally run with `-v`.
+      render: text
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Output of `pwrap --version` and `pwrap --check-deps`, plus the rest below.
+      value: |
+        - pwrap version:
+        - OS / distribution:
+        - Kernel (`uname -r`):
+        - WSL2: yes / no
+        - bubblewrap version:
+        - gocryptfs version (if using vaults):
+        - Shell:
+    validations:
+      required: true
