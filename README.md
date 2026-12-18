@@ -217,6 +217,33 @@ This gives each project its own Claude state (settings, history, MCP logs) —
 no leakage between sandboxed projects. With an `[encrypted]` volume, Claude's
 state is encrypted at rest.
 
+##### Clipboard in sandbox (tmux) #####
+
+Do not expose the tmux socket (`/tmp/tmux-<uid>`) to the sandbox: anything
+that can reach it can run commands in your other panes, outside the sandbox.
+Without the socket, apps that see `$TMUX` set (such as Claude Code) try to
+use it and hang, so clear the variables instead:
+
+```toml
+[env]
+TMUX = ""
+TMUX_PANE = ""
+```
+
+TUI apps then copy by writing an OSC 52 escape sequence to the terminal.
+pwrap relays it unchanged, but tmux's default `set-clipboard external` drops
+OSC 52 from applications. To let copies reach the system clipboard:
+
+```
+# ~/.tmux.conf
+set -g set-clipboard on
+```
+
+This lets any program in any pane, including code inside a sandbox, write to
+the system clipboard, which opens the door to clipboard poisoning (a planted
+command pasted into a host shell). Keep `get-clipboard` at `off` or `buffer`
+so panes cannot read the clipboard back.
+
 ##### AI agent with isolated home #####
 
 AI agents write to many paths under `~/` that change between versions. Instead of whitelisting each
@@ -232,11 +259,12 @@ shell = "/usr/bin/fish"
 enabled = true
 writable = [
     "/tmp/.X11-unix",             # X11 socket (if needed)
-    "/tmp/tmux-1000",             # tmux socket (for Claude Code)
 ]
 
 [env]
 HOME = "~/projects/agent-project/.home"
+TMUX = ""                         # see "Clipboard in sandbox (tmux)"
+TMUX_PANE = ""
 ```
 
 The fake home must exist and be inside a writable path (the project dir is always writable). Create
