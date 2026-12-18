@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Security: the vault runtime dir (lockfiles, shared-vault sockets) is now
+  `$XDG_RUNTIME_DIR/pwrap`, falling back to `/tmp/pwrap-<uid>` when
+  `XDG_RUNTIME_DIR` is unset. Before, pwrap silently used a `/tmp/pwrap-<uid>`
+  that another local user had created first. Now the dir must be a real
+  directory (not a symlink), owned by you, mode 700, or the launch aborts.
+  Sessions started before the upgrade keep their locks in `/tmp`, so a new
+  session won't detect them (#14) — `vault.py:_runtime_dir`
 - Add `[sandbox] readonly`: paths inside the project dir (or inside a
   `writable` entry) bound read-only, after every writable bind. Use it for
   files that later run in your own shell and that git does not show changes

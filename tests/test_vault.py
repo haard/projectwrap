@@ -165,6 +165,65 @@ class TestPasswordVerifier:
         assert b"hunter2" not in salt + digest
 
 
+class TestRuntimeDir:
+    """The runtime dir (locks, sockets) must be ours alone."""
+
+    def test_uses_xdg_runtime_dir(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+        d = vault._runtime_dir()
+        assert d == tmp_path / "pwrap"
+        assert (d.stat().st_mode & 0o777) == 0o700
+
+    def test_falls_back_to_tmp(self, tmp_path, monkeypatch):
+        monkeypatch.delenv("XDG_RUNTIME_DIR", raising=False)
+        monkeypatch.setattr(vault, "_TMP_DIR", tmp_path)
+        assert vault._runtime_dir() == tmp_path / f"pwrap-{os.getuid()}"
+
+    def test_relative_xdg_runtime_dir_ignored(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("XDG_RUNTIME_DIR", "relative/dir")
+        monkeypatch.setattr(vault, "_TMP_DIR", tmp_path)
+        assert vault._runtime_dir() == tmp_path / f"pwrap-{os.getuid()}"
+
+    def test_tmp_fallback_checked_too(self, tmp_path, monkeypatch):
+        # The /tmp case is the one another local user can pre-create.
+        monkeypatch.delenv("XDG_RUNTIME_DIR", raising=False)
+        monkeypatch.setattr(vault, "_TMP_DIR", tmp_path)
+        d = tmp_path / f"pwrap-{os.getuid()}"
+        d.mkdir()
+        d.chmod(0o777)
+        with pytest.raises(SystemExit, match="mode 777"):
+            vault._runtime_dir()
+
+    def test_existing_dir_reused(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+        (tmp_path / "pwrap").mkdir(mode=0o700)
+        assert vault._runtime_dir() == tmp_path / "pwrap"
+
+    def test_loose_mode_refused(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+        d = tmp_path / "pwrap"
+        d.mkdir()
+        d.chmod(0o755)
+        with pytest.raises(SystemExit, match="mode 755"):
+            vault._runtime_dir()
+
+    def test_symlink_refused(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+        target = tmp_path / "elsewhere"
+        target.mkdir(mode=0o700)
+        (tmp_path / "pwrap").symlink_to(target)
+        with pytest.raises(SystemExit, match="not a directory"):
+            vault._runtime_dir()
+
+    def test_other_owner_refused(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+        (tmp_path / "pwrap").mkdir(mode=0o700)
+        other_uid = os.getuid() + 1
+        monkeypatch.setattr(os, "getuid", lambda: other_uid)
+        with pytest.raises(SystemExit, match="owned by uid"):
+            vault._runtime_dir()
+
+
 class TestVaultWatcherScript:
     """Pin the security-relevant shape of the single-mode teardown snippet."""
 
