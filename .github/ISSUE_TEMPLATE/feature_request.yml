@@ -1,0 +1,39 @@
+name: Feature request
+description: Suggest a change or new feature.
+body:
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you submit
+      options:
+        - label: I have read the goals and non-goals in [CONTRIBUTING.md](https://github.com/haard/projectwrap/blob/main/CONTRIBUTING.md).
+          required: true
+        - label: This does not add a runtime (pip) dependency.
+          required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What are you trying to do, and why is it hard or impossible today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+    validations:
+      required: true
+  - type: textarea
+    id: init-script
+    attributes:
+      label: Could this be done in an init script?
+      description: Init scripts are the extension point. If this cannot be done there, explain why.
+    validations:
+      required: true
+  - type: textarea
+    id: security
+    attributes:
+      label: Security impact
+      description: Does this widen what the sandbox can reach, or change a default? How?
+    validations:
+      required: true
