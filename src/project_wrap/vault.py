@@ -32,6 +32,7 @@ import secrets
 import shlex
 import signal
 import socket
+import stat
 import struct
 import subprocess
 import sys
@@ -51,10 +52,32 @@ class VaultConfig:
     shared: bool = False
 
 
+_TMP_DIR = Path("/tmp")
+
+
 def _runtime_dir() -> Path:
-    """Runtime directory for sockets and lock files."""
-    d = Path(f"/tmp/pwrap-{os.getuid()}")
+    """Runtime directory for sockets and lock files.
+
+    `$XDG_RUNTIME_DIR/pwrap` when XDG_RUNTIME_DIR is set, else
+    `/tmp/pwrap-<uid>`. Another local user can pre-create the /tmp path, so
+    whichever directory is used must be a real directory (not a symlink),
+    owned by us, with no group/other permissions; anything else aborts.
+    """
+    xdg = os.environ.get("XDG_RUNTIME_DIR")
+    if xdg and Path(xdg).is_absolute():
+        d = Path(xdg) / "pwrap"
+    else:
+        d = _TMP_DIR / f"pwrap-{os.getuid()}"
     d.mkdir(mode=0o700, exist_ok=True)
+    st = os.lstat(d)
+    if not stat.S_ISDIR(st.st_mode):
+        raise SystemExit(f"Error: runtime dir {d} is not a directory (symlink?)")
+    if st.st_uid != os.getuid():
+        raise SystemExit(f"Error: runtime dir {d} is owned by uid {st.st_uid}, not you")
+    if st.st_mode & 0o077:
+        raise SystemExit(
+            f"Error: runtime dir {d} has mode {stat.S_IMODE(st.st_mode):o}, expected 700"
+        )
     return d
 
 
@@ -432,10 +455,12 @@ def _attach_to_primary(config: VaultConfig, bwrap_argv: list[str]) -> int:
 
 # --- serve (primary, runs inside unshare namespace) ---
 
-_SCRYPT_N = 16384
+_SCRYPT_N = 65536  # gocryptfs's default
 _SCRYPT_R = 8
 _SCRYPT_P = 1
 _SCRYPT_KEYLEN = 32
+# scrypt needs 128 * r * N bytes (64 MiB here); hashlib's default cap is 32 MiB.
+_SCRYPT_MAXMEM = 128 * _SCRYPT_R * _SCRYPT_N + 2**20
 
 
 def _password_verifier(password: str) -> tuple[bytes, bytes]:
@@ -449,6 +474,7 @@ def _password_verifier(password: str) -> tuple[bytes, bytes]:
     digest = hashlib.scrypt(
         password.encode(), salt=salt,
         n=_SCRYPT_N, r=_SCRYPT_R, p=_SCRYPT_P, dklen=_SCRYPT_KEYLEN,
+        maxmem=_SCRYPT_MAXMEM,
     )
     return salt, digest
 
@@ -459,6 +485,7 @@ def _check_password(supplied: str, salt: bytes, digest: bytes) -> bool:
         candidate = hashlib.scrypt(
             supplied.encode(), salt=salt,
             n=_SCRYPT_N, r=_SCRYPT_R, p=_SCRYPT_P, dklen=_SCRYPT_KEYLEN,
+            maxmem=_SCRYPT_MAXMEM,
         )
     except (ValueError, UnicodeEncodeError):
         return False

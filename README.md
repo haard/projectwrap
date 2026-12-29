@@ -586,11 +586,18 @@ When sandboxing is enabled:
   paths listed in `readonly` (opt-in, see
   [Protect `.git` from an agent](#protect-git-from-an-agent))
 - Config directory (`~/.config/pwrap`) is always blacklisted
-- Docker sockets masked at `/run/docker.sock`, `/var/run/docker.sock`,
-  `~/.docker/desktop/docker-cli.sock`, `~/.docker/run/docker.sock`, and the
-  WSL Docker Desktop paths under `/mnt/wsl/docker-desktop*` —
-  `connect()` works on ro-bound sockets, so an exposed docker socket is a
-  full escape to root. Override via `writable` to enable docker access.
+- Container engine sockets masked: docker at `/run/docker.sock`,
+  `/var/run/docker.sock`, `/run/docker-cli.sock`,
+  `~/.docker/desktop/docker-cli.sock`, `~/.docker/run/docker.sock` and the
+  WSL Docker Desktop paths under `/mnt/wsl/docker-desktop*`; rootful podman,
+  containerd, CRI-O and BuildKit at `/run/podman/podman.sock`,
+  `/run/containerd/containerd.sock`, `/run/crio/crio.sock` and
+  `/run/buildkit/buildkitd.sock`. Where one of these is accessible to you, it
+  is a full escape to root. Binding a socket read-only does not help, since
+  `connect()` still works on it, so pwrap binds `/dev/null` over it instead
+  (`connect()` then fails with `ENOTSOCK`). Rootless sockets under
+  `/run/user/<uid>` are hidden with the XDG runtime dir. Override via
+  `writable` to enable docker access.
 - WSL interop masked on WSL: `/run/WSL` (the interop sockets) is hidden,
   `/init` is replaced with `/dev/null` and `WSL_INTEROP` is unset. A Windows
   program started from the sandbox runs as your Windows user, outside bwrap,

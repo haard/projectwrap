@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+- Security: the vault runtime dir (lockfiles, shared-vault sockets) is now
+  `$XDG_RUNTIME_DIR/pwrap`, falling back to `/tmp/pwrap-<uid>` when
+  `XDG_RUNTIME_DIR` is unset. Before, pwrap silently used a `/tmp/pwrap-<uid>`
+  that another local user had created first. Now the dir must be a real
+  directory (not a symlink), owned by you, mode 700, or the launch aborts.
+  Sessions started before the upgrade keep their locks in `/tmp`, so a new
+  session won't detect them (#14) — `vault.py:_runtime_dir`
+- Security: also mask rootful podman, containerd, CRI-O and BuildKit sockets
+  (`/run/podman/podman.sock`, `/run/containerd/containerd.sock`,
+  `/run/crio/crio.sock`, `/run/buildkit/buildkitd.sock`) and Docker Desktop's
+  `/run/docker-cli.sock`, like the docker sockets (#70) —
+  `core.py:_DOCKER_SOCKET_CANDIDATES`
+- Raise the shared-vault attach-password verifier to scrypt N=65536
+  (gocryptfs's default), from 16384. It is per-session, so nothing needs
+  migrating (#74) — `vault.py`
 - Add `[sandbox] readonly`: paths inside the project dir (or inside a
   `writable` entry) bound read-only, after every writable bind. Use it for
   files that later run in your own shell and that git does not show changes

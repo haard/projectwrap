@@ -45,6 +45,14 @@ _DOCKER_SOCKET_CANDIDATES = [
     # distro-named subdir (Ubuntu, Debian, ...) and every shared-socket.
     "/mnt/wsl/docker-desktop-bind-mounts/*/docker.sock",
     "/mnt/wsl/docker-desktop/shared-sockets/*.sock",
+    # Other rootful container engines and builders: each API is root on the host
+    # wherever its socket is group/world-accessible. Rootless sockets live
+    # under /run/user/<uid>, which is tmpfs'd separately.
+    "/run/docker-cli.sock",
+    "/run/podman/podman.sock",
+    "/run/containerd/containerd.sock",
+    "/run/crio/crio.sock",
+    "/run/buildkit/buildkitd.sock",
 ]
 
 # WSL interop: binfmt_misc hands Windows executables (MZ magic) to /init, which
@@ -327,8 +335,9 @@ def build_bwrap_args(
     #      come along on `--ro-bind / /`).
     blacklist_resolved = [p.resolve() for p in blacklist_expanded]
 
-    # Mask docker sockets — connect() works on ro-bound sockets, so any
-    # accessible socket is a sandbox escape to root if docker is running.
+    # Mask container engine sockets: connect() works on a socket bound
+    # read-only, so any reachable one is a sandbox escape to root. Binding
+    # /dev/null (a char device) over it makes connect() fail with ENOTSOCK.
     # Candidates may include wildcards (WSL Docker Desktop paths vary by
     # distro name). Resolve to canonical paths and dedupe: /var/run is a
     # symlink to /run on modern Linux, and bwrap can't bind through a
